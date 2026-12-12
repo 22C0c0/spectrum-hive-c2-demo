@@ -106,7 +106,17 @@ class SpectrumHiveSimulator:
             "updatedAt": utc_now_iso(),
             "version": self._version,
             "scenarioId": self._active_scenario_id,
+            "sim": {
+                "running": False,
+                "speed": 1.0,
+                "tickHz": 2.0,
+                "ticks": 0,
+                "tracked": 0,
+                "hostile": 0,
+                "lastTickMs": 0.0,
+            },
         }
+            self._ensure_target_dynamics()
             self._touch()
             self.push_event("ok", "Scenario reset. Baseline monitoring restored across 0–6 GHz.", "SYSTEM")
             return self.get_state()
@@ -169,28 +179,126 @@ class SpectrumHiveSimulator:
         return self.get_state()
 
     def operator_action(self, action: str, target_id: str) -> dict[str, Any]:
-        target = next((t for t in self._state.get("targets", []) if t.get("id") == target_id), None)
-        if not target:
-            raise ValueError(f"Unknown targetId: {target_id}")
+        with self._lock:
+            target = next((t for t in self._state.get("targets", []) if t.get("id") == target_id), None)
+            if not target:
+                raise ValueError(f"Unknown targetId: {target_id}")
 
-        if action == "track":
-            return self.push_event("info", f"Track lock engaged on {target_id} ({target.get('label','target')}). EO gimbal and RF bearing tracker slaved to target.", "OPERATOR")
-        if action == "evidence":
-            case = f"SH-{str(int(time.time()))[-6:]}"
-            return self.push_event("ok", f"Evidence package logged for {target_id}: RF IQ snapshot, acoustic signature, EO frame capture. Case #{case}.", "OPERATOR")
-        if action == "reallocate":
-            metrics = self._state.setdefault("metrics", {})
-            metrics["channelEff"] = max(88.0, float(metrics.get("channelEff", 95.0)) - 1.2)
-            metrics["reallocated"] = int(metrics.get("reallocated", 0)) + 1
-            metrics["jammingStatus"] = "Fallback Engaged"
-            evt = self.push_event("warn", "Adaptive fallback executed: command links reallocated away from 2.4 GHz interference. Channel efficiency rebalancing...", "ORCHESTRATOR")
-            # Complete the fallback immediately in backend "step" mode for simplicity.
-            metrics["channelEff"] = 97.8
-            metrics["jammingStatus"] = "Ready"
-            self.push_event("ok", "Channel reallocation complete. Clean spectrum window secured at 5.18 GHz. Efficiency restored.", "ORCHESTRATOR")
-            return evt
+            if action == "track":
+                return self.push_event("info", f"Track lock engaged on {target_id} ({target.get('label','target')}). EO gimbal and RF bearing tracker slaved to target.", "OPERATOR")
+            if action == "evidence":
+                case = f"SH-{str(int(time.time()))[-6:]}"
+                return self.push_event("ok", f"Evidence package logged for {target_id}: RF IQ snapshot, acoustic signature, EO frame capture. Case #{case}.", "OPERATOR")
+            if action == "reallocate":
+                metrics = self._state.setdefault("metrics", {})
+                metrics["channelEff"] = max(88.0, float(metrics.get("channelEff", 95.0)) - 1.2)
+                metrics["reallocated"] = int(metrics.get("reallocated", 0)) + 1
+                metrics["jammingStatus"] = "Fallback Engaged"
+                evt = self.push_event("warn", "Adaptive fallback executed: command links reallocated away from 2.4 GHz interference. Channel efficiency rebalancing...", "ORCHESTRATOR")
+                # Complete the fallback immediately in backend "step" mode for simplicity.
+                metrics["channelEff"] = 97.8
+                metrics["jammingStatus"] = "Ready"
+                self.push_event("ok", "Channel reallocation complete. Clean spectrum window secured at 5.18 GHz. Efficiency restored.", "ORCHESTRATOR")
+                return evt
 
         raise ValueError("Unsupported action")
+
+    # --------- drone sensing simulation (continuous) ---------
+    def _ensure_target_dynamics(self) -> None:
+        targets = self._state.setdefault("targets", [])
+        for t in targets:
+            # deterministic-ish per-target defaults without changing scenario meaning
+            seed = sum(ord(c) for c in str(t.get("id", "T"))) % 17
+            t.setdefault("vx", (0.008 + seed * 0.0005) * (1 if seed % 2 == 0 else -1))
+            t.setdefault("vy", (0.006 + seed * 0.0003) * (1 if seed % 3 == 0 else -1))
+            t.setdefault("heading", float(t.get("angle", 0)))
+            t.setdefault("trackState", "TRACKED")
+            t.setdefault("lastSeen", utc_now_iso())
+
+    def start_sim(self, speed: float = 1.0, tick_hz: float = 2.0) -> dict[str, Any]:
+        with self._lock:
+            sim = self._state.setdefault("sim", {})
+            sim["running"] = True
+            sim["speed"] = max(0.2, min(5.0, float(speed)))
+            sim["tickHz"] = max(0.5, min(10.0, float(tick_hz)))
+            self._ensure_target_dynamics()
+            self.push_event("info", f"Drone sensing simulation started (speed {sim['speed']:.1f}x, {sim['tickHz']:.1f} Hz).", "ORCHESTRATOR")
+            return self.get_state()
+
+    def stop_sim(self) -> dict[str, Any]:
+        with self._lock:
+            sim = self._state.setdefault("sim", {})
+            sim["running"] = False
+            self.push_event("ok", "Drone sensing simulation paused.", "ORCHESTRATOR")
+            return self.get_state()
+
+    def tick_sim(self, steps: int = 1, dt: float = 0.5) -> dict[str, Any]:
+        """Advance simulation by N steps (server-side, fast and deterministic enough for demo)."""
+        t0 = time.perf_counter()
+        steps = max(1, min(200, int(steps)))
+        dt = max(0.05, min(2.0, float(dt)))
+        events_added = 0
+        with self._lock:
+            sim = self._state.setdefault("sim", {})
+            speed = float(sim.get("speed", 1.0))
+            targets = self._state.setdefault("targets", [])
+            self._ensure_target_dynamics()
+            for _ in range(steps):
+                sim["ticks"] = int(sim.get("ticks", 0)) + 1
+                for t in targets:
+                    # Polar motion + slight radial drift to keep targets on radar
+                    angle = float(t.get("angle", 0.0))
+                    radius = float(t.get("radius", 0.5))
+                    ang_vel = (float(t.get("vx", 0.01)) * 180.0) * dt * speed  # scaled to degrees
+                    rad_vel = float(t.get("vy", 0.005)) * dt * speed
+                    # Hostile targets move a bit more aggressively
+                    if t.get("type") == "hostile":
+                        ang_vel *= 1.6
+                        rad_vel *= 1.4
+                    angle = (angle + ang_vel) % 360.0
+                    radius = radius + rad_vel
+                    if radius < 0.18 or radius > 0.92:
+                        t["vy"] = -float(t.get("vy", 0.005))
+                        radius = max(0.18, min(0.92, radius))
+                    t["angle"] = round(angle, 2)
+                    t["radius"] = round(radius, 4)
+                    t["bearing"] = f"{int(angle)%360:03d}°"
+                    # Telemetry drift (lightweight)
+                    if "alt" in t:
+                        try:
+                            alt_m = float(str(t["alt"]).split()[0])
+                            alt_m = max(30.0, min(220.0, alt_m + (random.random() - 0.5) * 2.0 * speed))
+                            t["alt"] = f"{alt_m:.0f} m"
+                        except Exception:
+                            pass
+                    if "vel" in t:
+                        try:
+                            vel = float(str(t["vel"]).split()[0])
+                            vel = max(0.0, min(30.0, vel + (random.random() - 0.5) * 0.6 * speed))
+                            t["vel"] = f"{vel:.1f} m/s"
+                        except Exception:
+                            pass
+                    # Confidence evolves slightly
+                    conf = float(t.get("conf", 0.7))
+                    conf = max(0.45, min(0.99, conf + (random.random() - 0.5) * 0.01))
+                    t["conf"] = round(conf, 3)
+                    t["lastSeen"] = utc_now_iso()
+
+                # occasional sensing event (not every tick) to limit noise
+                if sim["ticks"] % 4 == 0 and targets:
+                    pick = targets[sim["ticks"] % len(targets)]
+                    sev = "threat" if pick.get("type") == "hostile" else ("warn" if pick.get("type") == "unknown" else "info")
+                    msg = f"Track update {pick.get('id')} {pick.get('label')}: bearing {pick.get('bearing')}, range {(float(pick.get('radius',0.5))*2):.2f} km, conf {int(float(pick.get('conf',0))*100)}%."
+                    self.push_event(sev, msg, "SENSOR FUSION")
+                    events_added += 1
+
+            # summary metrics
+            sim["tracked"] = len(targets)
+            sim["hostile"] = sum(1 for t in targets if t.get("type") == "hostile")
+            sim["lastTickMs"] = round((time.perf_counter() - t0) * 1000, 3)
+            sim["running"] = bool(sim.get("running", False))
+            self._touch()
+        return self.get_state()
 
     # --------- simulation ---------
     def run_step(self, step: str) -> dict[str, Any]:

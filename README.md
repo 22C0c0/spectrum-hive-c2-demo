@@ -58,14 +58,21 @@ Note: the demo uses CDN-hosted libraries (React/Tailwind/fonts), so an internet 
 ## Backend API (demo)
 
 - `GET /api/health` — health check
-- `GET /api/state` — current scenario state
+- `GET /api/state` — current scenario state (includes `sim` status/stats)
 - `GET /api/events?limit=50&severity=threat` — event feed
 - `GET /api/signals` — signal list
 - `GET /api/targets` — target list
+- `GET /api/metrics` — server perf metrics (uptime/route latency)
+- `GET /api/scenarios` — scenario presets
+- `POST /api/scenario/load` — load preset (`{"id":"congested-ew"}`)
+- `GET /api/stream` — SSE live state updates (pushes when state version changes)
 - `POST /api/reset` — reset scenario
 - `POST /api/mode` — set mode (`{"mode":"Congested EW"}`)
 - `POST /api/simulate` — run full staged simulation
 - `POST /api/simulate/step` — run a simulation step (`{"step":"next"}`)
+- `POST /api/sim/start` — start continuous drone sensing simulation (`{"speed":2,"tickHz":4}`)
+- `POST /api/sim/stop` — stop/pause continuous simulation
+- `POST /api/sim/tick` — advance simulation manually/batched (`{"steps":10,"dt":0.5}`)
 - `POST /api/action` — operator action (`{"action":"track","targetId":"T-04"}`)
 - `POST /api/export` — save JSON report on server (`reports/`)
 

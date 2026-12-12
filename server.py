@@ -13,6 +13,7 @@ import argparse
 import gzip
 import json
 import os
+import threading
 import time
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -223,6 +224,22 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
                 return self._api_error(400, str(exc))
             return self._send_json({"ok": True, "result": result, "state": self.simulator.get_state()})
 
+        if path == "/api/sim/start":
+            speed = float(body.get("speed", 1.0))
+            tick_hz = float(body.get("tickHz", 2.0))
+            state = self.simulator.start_sim(speed=speed, tick_hz=tick_hz)
+            return self._send_json({"ok": True, "state": state})
+
+        if path == "/api/sim/stop":
+            state = self.simulator.stop_sim()
+            return self._send_json({"ok": True, "state": state})
+
+        if path == "/api/sim/tick":
+            steps = int(body.get("steps", 1))
+            dt = float(body.get("dt", 0.5))
+            state = self.simulator.tick_sim(steps=steps, dt=dt)
+            return self._send_json({"ok": True, "state": state})
+
         if path == "/api/action":
             action = body.get("action")
             target_id = body.get("targetId")
@@ -308,6 +325,24 @@ def run_server(host: str, port: int, data_path: Path) -> None:
     SpectrumHiveHandler.store = store
     SpectrumHiveHandler.perf = perf
     SpectrumHiveHandler.root_dir = ROOT
+
+    # Background drone-sensing simulation loop (server-side, batched/efficient)
+    def _sim_loop():
+        while True:
+            try:
+                state = simulator.get_state()
+                sim = state.get("sim", {}) if isinstance(state, dict) else {}
+                if sim.get("running"):
+                    tick_hz = float(sim.get("tickHz", 2.0) or 2.0)
+                    tick_hz = max(0.5, min(10.0, tick_hz))
+                    simulator.tick_sim(steps=1, dt=max(0.1, 1.0 / tick_hz))
+                    time.sleep(1.0 / tick_hz)
+                else:
+                    time.sleep(0.25)
+            except Exception:
+                time.sleep(0.5)
+
+    threading.Thread(target=_sim_loop, name="sim-loop", daemon=True).start()
 
     server = ThreadingHTTPServer((host, port), SpectrumHiveHandler)
     print(f"Spectrum Hive backend running on http://{host}:{port}")

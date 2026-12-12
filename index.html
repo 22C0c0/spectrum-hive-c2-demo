@@ -863,6 +863,9 @@
       const [activeScenarioId, setActiveScenarioId] = useState('tactical-defense');
       const [watchlist, setWatchlist] = useState({});
       const streamRef = useRef(null);
+      const [simRunning, setSimRunning] = useState(false);
+      const [simSpeed, setSimSpeed] = useState(1);
+      const [simStats, setSimStats] = useState({ ticks: 0, tracked: 0, hostile: 0, lastTickMs: 0 });
 
       // Refs for animation
       const scanStartRef = useRef(null);
@@ -901,6 +904,16 @@
         if (typeof state.lastAction === 'string') setLastAction(state.lastAction);
         if (typeof state.version === 'number') setStateVersion(state.version);
         if (typeof state.scenarioId === 'string') setActiveScenarioId(state.scenarioId);
+        if (state.sim && typeof state.sim === 'object') {
+          setSimRunning(!!state.sim.running);
+          if (typeof state.sim.speed === 'number') setSimSpeed(state.sim.speed);
+          setSimStats({
+            ticks: state.sim.ticks || 0,
+            tracked: state.sim.tracked || (Array.isArray(state.targets) ? state.targets.length : 0),
+            hostile: state.sim.hostile || 0,
+            lastTickMs: state.sim.lastTickMs || 0,
+          });
+        }
       };
 
       const refreshBackendState = async () => {
@@ -983,6 +996,7 @@
         };
       }, []);
 
+
       // UTC clock
       useEffect(() => {
         const t = setInterval(() => setUtcTime(nowUTC()), 1000);
@@ -1045,6 +1059,37 @@
         });
         const name = key === 'rf' ? 'RF' : key === 'acoustic' ? 'Acoustic' : 'Video/EO';
         pushEvent({ severity: 'info', msg: `${name} sensor layer ${!fusion[key] ? 'ENABLED' : 'DISABLED'} by operator. Fusion weights recalculated.`, source: 'ORCHESTRATOR' });
+      };
+
+      const toggleDroneSim = async () => {
+        if (backendStatus !== 'online') {
+          pushEvent({ severity: 'warn', msg: 'Drone sensing simulation requires backend. Start server.py.', source: 'SYSTEM' });
+          return;
+        }
+        try {
+          if (!simRunning) {
+            const data = await api('/api/sim/start', { method: 'POST', body: JSON.stringify({ speed: simSpeed, tickHz: 4 }) });
+            applyServerState(data.state);
+            setSimRunning(true);
+            pushEvent({ severity: 'info', msg: `Drone sensing simulation running at ${simSpeed}x.`, source: 'ORCHESTRATOR' });
+          } else {
+            const data = await api('/api/sim/stop', { method: 'POST', body: JSON.stringify({}) });
+            applyServerState(data.state);
+            setSimRunning(false);
+          }
+        } catch (e) {
+          pushEvent({ severity: 'warn', msg: `Simulation control failed (${e.message}).`, source: 'SYSTEM' });
+        }
+      };
+
+      const stepDroneSim = async (steps = 4) => {
+        if (backendStatus !== 'online') return;
+        try {
+          const data = await api('/api/sim/tick', { method: 'POST', body: JSON.stringify({ steps, dt: 0.5 }) });
+          applyServerState(data.state);
+        } catch (e) {
+          // ignore transient tick errors
+        }
       };
 
       const runSimulation = async () => {
@@ -1344,6 +1389,19 @@
               <button onClick={exportReport} className="btn-press px-3 py-2 rounded border border-[#2A5A45] bg-[#0E211A] text-[10px] font-mono text-emeraldok hover:bg-[#143026] transition-colors" title="Export a JSON situation report">
                 Export Report
               </button>
+              <div className="flex items-center gap-2 px-2 py-1.5 rounded border border-[#223041] bg-[#0A0F15]">
+                <span className="text-[9px] font-mono text-muted uppercase tracking-wider">Drone Sim</span>
+                <button onClick={toggleDroneSim} className={`btn-press px-2.5 py-1 rounded border text-[10px] font-mono ${simRunning ? 'border-[#5A3A1E] bg-[#2A1A0E] text-amberwarn' : 'border-[#1F7A90] bg-[#0D2A33] text-cyanrf'}`} title="Start/stop continuous drone sensing simulation (backend)">
+                  {simRunning ? 'Stop' : 'Start'}
+                </button>
+                <button onClick={() => stepDroneSim(4)} className="btn-press px-2 py-1 rounded border border-line bg-[#121821] text-[10px] font-mono text-[#C5D0DE] hover:text-white" title="Advance simulation by 4 ticks">Step</button>
+                <select value={simSpeed} onChange={(e)=>setSimSpeed(Number(e.target.value))} className="bg-[#121821] border border-line text-[#D7DEE8] text-[10px] font-mono rounded px-1.5 py-1 outline-none">
+                  <option value={1}>1x</option>
+                  <option value={2}>2x</option>
+                  <option value={4}>4x</option>
+                </select>
+                <span className="text-[9px] font-mono text-muted">{simStats.tracked} trk / {simStats.hostile} host / {simStats.lastTickMs}ms</span>
+              </div>
             </div>
 
             {/* Right: Status */}

@@ -45,6 +45,13 @@ def main() -> int:
     action = sub.add_parser("action")
     action.add_argument("action", choices=["track", "evidence", "reallocate"])
     action.add_argument("target_id")
+    sim_start = sub.add_parser("sim-start")
+    sim_start.add_argument("--speed", type=float, default=1.0)
+    sim_start.add_argument("--tick-hz", type=float, default=2.0)
+    sub.add_parser("sim-stop")
+    sim_tick = sub.add_parser("sim-tick")
+    sim_tick.add_argument("--steps", type=int, default=10)
+    sim_tick.add_argument("--dt", type=float, default=0.5)
 
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
@@ -61,6 +68,12 @@ def main() -> int:
         data = post(base + "/api/mode", {"mode": args.mode})
     elif args.cmd == "action":
         data = post(base + "/api/action", {"action": args.action, "targetId": args.target_id})
+    elif args.cmd == "sim-start":
+        data = post(base + "/api/sim/start", {"speed": args.speed, "tickHz": args.tick_hz})
+    elif args.cmd == "sim-stop":
+        data = post(base + "/api/sim/stop", {})
+    elif args.cmd == "sim-tick":
+        data = post(base + "/api/sim/tick", {"steps": args.steps, "dt": args.dt})
     else:
         parser.error("unknown command")
         return 2
