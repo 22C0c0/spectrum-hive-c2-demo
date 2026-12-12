@@ -1,0 +1,1447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spectrum Hive — C2 Command Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            obsidian: '#090C10',
+            panel: '#11161E',
+            panel2: '#0D1219',
+            line: '#1F2937',
+            line2: '#2A3444',
+            cyanrf: '#00E5FF',
+            emeraldok: '#10B981',
+            amberwarn: '#F59E0B',
+            crimsonthreat: '#EF4444',
+            muted: '#8A96A8',
+          }
+        }
+      }
+    }
+  </script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    html, body, #root { min-height: 100%; margin: 0; background: #090C10; }
+    body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; color: #D7DEE8; overflow-x: hidden; overflow-y: auto; }
+    * { box-sizing: border-box; }
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0D1219; }
+    ::-webkit-scrollbar-thumb { background: #2A3444; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3A475A; }
+    .grid-bg {
+      background-image:
+        linear-gradient(rgba(31,41,55,0.35) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(31,41,55,0.35) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    .panel-glow-cyan { box-shadow: 0 0 0 1px rgba(0,229,255,0.08), 0 0 24px rgba(0,229,255,0.04); }
+    .scanline {
+      background: linear-gradient(to bottom, transparent 50%, rgba(0,0,0,0.08) 50%);
+      background-size: 100% 4px;
+      pointer-events: none;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.7); }
+    }
+    .pulse-dot { animation: pulseDot 1.8s ease-in-out infinite; }
+    @keyframes sweepGlow {
+      0% { filter: drop-shadow(0 0 2px rgba(0,229,255,0.6)); }
+      50% { filter: drop-shadow(0 0 6px rgba(0,229,255,0.9)); }
+      100% { filter: drop-shadow(0 0 2px rgba(0,229,255,0.6)); }
+    }
+    .btn-press:active { transform: translateY(1px); }
+    .fade-in { animation: fadeIn 220ms ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    /***********************
+     * ICONS (Lucide-style)
+     ***********************/
+    const Icon = ({ size = 16, className = "", children, stroke = "currentColor", fill="none" }) => (
+      <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24"
+        fill={fill} stroke={stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        className={className} aria-hidden="true">
+        {children}
+      </svg>
+    );
+    const RadarIcon = (p) => <Icon {...p}><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></Icon>;
+    const RadioIcon = (p) => <Icon {...p}><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></Icon>;
+    const WavesIcon = (p) => <Icon {...p}><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></Icon>;
+    const EyeIcon = (p) => <Icon {...p}><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></Icon>;
+    const ShieldIcon = (p) => <Icon {...p}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></Icon>;
+    const AlertTriangleIcon = (p) => <Icon {...p}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></Icon>;
+    const ActivityIcon = (p) => <Icon {...p}><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></Icon>;
+    const CrosshairIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></Icon>;
+    const MapPinIcon = (p) => <Icon {...p}><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></Icon>;
+    const LockIcon = (p) => <Icon {...p}><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>;
+    const WifiIcon = (p) => <Icon {...p}><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></Icon>;
+    const Volume2Icon = (p) => <Icon {...p}><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></Icon>;
+    const CameraIcon = (p) => <Icon {...p}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></Icon>;
+    const PlayIcon = (p) => <Icon {...p}><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></Icon>;
+    const CheckCircleIcon = (p) => <Icon {...p}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></Icon>;
+    const ChevronRightIcon = (p) => <Icon {...p}><path d="m9 18 6-6-6-6"/></Icon>;
+    const ClockIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></Icon>;
+    const ZapIcon = (p) => <Icon {...p}><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></Icon>;
+    const TargetIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></Icon>;
+
+    /***********************
+     * CONSTANTS & MOCK DATA
+     ***********************/
+    const BANDS = [
+      { name: 'ISM 433', start: 0.40, end: 0.50, color: '#2A6B7A' },
+      { name: 'ISM 868', start: 0.82, end: 0.94, color: '#2A6B7A' },
+      { name: 'GSM 900', start: 0.94, end: 1.02, color: '#3A5F8A' },
+      { name: 'GSM 1800', start: 1.71, end: 1.88, color: '#3A5F8A' },
+      { name: 'LTE/UMTS 2.1', start: 1.92, end: 2.17, color: '#4A5F9A' },
+      { name: 'Wi-Fi 2.4', start: 2.40, end: 2.50, color: '#2E7D6B' },
+      { name: '5G NR 3.5', start: 3.30, end: 3.80, color: '#6B5FA8' },
+      { name: 'Wi-Fi 5.2', start: 5.15, end: 5.35, color: '#2E7D6B' },
+      { name: 'Wi-Fi 5.8', start: 5.725, end: 5.875, color: '#2E7D6B' },
+    ];
+
+    const BASE_SIGNALS = [
+      { id: 's1', freq: 0.868, bw: 0.03, power: -62, protocol: 'LoRaWAN Uplink', snr: 28.4, type: 'nominal', modulation: 'CSS / SF9', note: 'Class-A uplink burst, periodic telemetry pattern.' },
+      { id: 's2', freq: 1.842, bw: 0.05, power: -71, protocol: 'GSM Control Channel', snr: 19.2, type: 'nominal', modulation: 'GMSK', note: 'Carrier control channel; stable occupancy.' },
+      { id: 's3', freq: 2.442, bw: 0.08, power: -54, protocol: 'Wi-Fi 802.11n (CH 7)', snr: 34.8, type: 'nominal', modulation: 'OFDM 64-QAM', note: 'High-throughput packet bursts; known access point.' },
+      { id: 's4', freq: 3.52, bw: 0.12, power: -67, protocol: '5G NR n78', snr: 22.1, type: 'nominal', modulation: 'OFDM / QPSK', note: 'Scheduled downlink allocation; compliant emitter.' },
+      { id: 's5', freq: 5.24, bw: 0.07, power: -76, protocol: 'Wi-Fi 802.11ac', snr: 14.6, type: 'nominal', modulation: 'OFDM 256-QAM', note: 'Low-duty indoor AP leakage; below watch threshold.' },
+    ];
+
+    const SIMULATION_THREAT = {
+      id: 'threat-sim',
+      freq: 2.462,
+      bw: 0.06,
+      power: -38,
+      protocol: 'Unknown FHSS Drone C2 Link',
+      snr: 41.7,
+      type: 'threat',
+      modulation: 'FHSS / GFSK (inferred)',
+      note: 'Frequency-hopping pattern inconsistent with registered Wi-Fi emitters. Burst cadence matches common UAV command link profile. Tri-modal confirmation in progress.'
+    };
+
+    const INITIAL_TARGETS = [
+      { id: 'T-01', label: 'UNKNOWN UAS', angle: 52, radius: 0.42, type: 'hostile', alt: '142 m', vel: '18.4 m/s', bearing: '052°', conf: 0.91 },
+      { id: 'T-02', label: 'COMMERCIAL DRONE', angle: 210, radius: 0.68, type: 'friendly', alt: '86 m', vel: '6.2 m/s', bearing: '210°', conf: 0.88 },
+      { id: 'T-03', label: 'TRACKED CONTACT', angle: 305, radius: 0.30, type: 'unknown', alt: '61 m', vel: '3.1 m/s', bearing: '305°', conf: 0.54 },
+    ];
+
+    const EVENT_SEED = [
+      { id: 'e1', ts: offsetTime(-142), severity: 'info',    msg: 'Spectrum baseline calibrated (0–6 GHz). Noise floor: -108 dBm avg.', source: 'ORCHESTRATOR' },
+      { id: 'e2', ts: offsetTime(-118), severity: 'ok',      msg: 'AI model ensemble loaded: RF classifier v3.4, Acoustic CNN v2.1, EO tracker v1.9.', source: 'AI CORE' },
+      { id: 'e3', ts: offsetTime(-75),  severity: 'info',    msg: 'LoRaWAN uplink detected at 868.1 MHz (SNR 28.4 dB). Classified as authorized IoT.', source: 'RF SENSOR' },
+      { id: 'e4', ts: offsetTime(-44),  severity: 'warn',    msg: 'Interference burst observed on 2.4 GHz ISM band. Duration 1.2s. Monitoring.', source: 'RF SENSOR' },
+      { id: 'e5', ts: offsetTime(-21),  severity: 'ok',      msg: 'Adaptive channel allocation optimized. Efficiency: 96.2%. No congestion.', source: 'ORCHESTRATOR' },
+      { id: 'e6', ts: offsetTime(-9),   severity: 'info',    msg: 'Acoustic array synced. Background noise profile nominal (42 dBA).', source: 'ACOUSTIC' },
+    ];
+
+    function offsetTime(secondsAgo) {
+      const d = new Date(Date.now() + secondsAgo * 1000);
+      return d.toISOString().substr(11, 8) + 'Z';
+    }
+    function nowUTC() {
+      return new Date().toISOString().substr(11, 8) + 'Z';
+    }
+    function uid() { return 'id-' + Math.random().toString(36).slice(2, 9); }
+
+    function formatFreq(ghz) {
+      if (ghz < 1) return (ghz * 1000).toFixed(1) + ' MHz';
+      return ghz.toFixed(3) + ' GHz';
+    }
+
+    const SEVERITY_STYLES = {
+      info:   { color: 'text-[#8FB7FF]', border: 'border-[#2A3F5F]', bg: 'bg-[#0F1A28]', dot: '#5B93E6', label: 'INFO' },
+      ok:     { color: 'text-emeraldok', border: 'border-[#1F4A3A]', bg: 'bg-[#0D1F19]', dot: '#10B981', label: 'OK' },
+      warn:   { color: 'text-amberwarn', border: 'border-[#5A4520]', bg: 'bg-[#211A0C]', dot: '#F59E0B', label: 'WARN' },
+      threat: { color: 'text-crimsonthreat', border: 'border-[#5A2525]', bg: 'bg-[#211010]', dot: '#EF4444', label: 'THREAT' },
+    };
+
+    /***********************
+     * SMALL UI COMPONENTS
+     ***********************/
+    function Panel({ title, icon, right, children, className = "", bodyClassName = "" }) {
+      return (
+        <div className={`bg-panel border border-line rounded-md flex flex-col min-h-0 ${className}`}>
+          <div className="flex items-center justify-between px-3 py-2 border-b border-line bg-[#0F141B] rounded-t-md">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-cyanrf opacity-90">{icon}</span>
+              <h2 className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#C9D5E3] truncate">{title}</h2>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] font-mono text-muted">{right}</div>
+          </div>
+          <div className={`p-3 min-h-0 ${bodyClassName}`}>{children}</div>
+        </div>
+      );
+    }
+
+    function StatPill({ label, value, tone = "cyan" }) {
+      const tones = {
+        cyan: "text-cyanrf border-[#1E4B55] bg-[#0B1C22]",
+        green: "text-emeraldok border-[#1F4A3A] bg-[#0B1E18]",
+        amber: "text-amberwarn border-[#5A4520] bg-[#1E180B]",
+        red: "text-crimsonthreat border-[#5A2525] bg-[#1F1010]",
+        gray: "text-[#C9D5E3] border-line bg-[#121821]",
+      };
+      return (
+        <div className={`px-2.5 py-1.5 rounded border ${tones[tone]} flex items-center gap-2`}>
+          <span className="text-[10px] uppercase tracking-wider text-muted font-sans">{label}</span>
+          <span className="text-[12px] font-mono font-medium">{value}</span>
+        </div>
+      );
+    }
+
+    function TogglePill({ active, label, icon, onClick, activeColor = "cyan" }) {
+      const activeStyles = {
+        cyan: "bg-[#0A2730] border-[#1F6B7A] text-cyanrf shadow-[inset_0_0_0_1px_rgba(0,229,255,0.15)]",
+        green: "bg-[#0D2A20] border-[#1F6B52] text-emeraldok",
+        amber: "bg-[#2A1F0A] border-[#7A5A1F] text-amberwarn",
+      };
+      return (
+        <button
+          onClick={onClick}
+          className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded border text-[11px] font-medium tracking-wide transition-all duration-150 ${
+            active ? activeStyles[activeColor] : "bg-[#121821] border-line text-[#8A96A8] hover:text-[#C9D5E3] hover:border-[#344155]"
+          }`}
+          aria-pressed={active}
+          title={`${label} fusion ${active ? 'enabled' : 'disabled'}`}
+        >
+          <span className={active ? "" : "opacity-60"}>{icon}</span>
+          <span>{label}</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${active ? (activeColor === 'green' ? 'bg-emeraldok' : activeColor === 'amber' ? 'bg-amberwarn' : 'bg-cyanrf') : 'bg-[#4B5565]'}`}></span>
+        </button>
+      );
+    }
+
+    /***********************
+     * SPECTRUM ANALYZER (Canvas)
+     ***********************/
+    function SpectrumAnalyzer({ signals, selectedSignalId, onSelectSignal, scanPulseRef }) {
+      const canvasRef = useRef(null);
+      const containerRef = useRef(null);
+      const animRef = useRef(null);
+      const noiseRef = useRef([]);
+      const signalsRef = useRef(signals);
+      const selectedRef = useRef(selectedSignalId);
+
+      // Keep refs in sync without restarting the animation loop
+      useEffect(() => { signalsRef.current = signals; }, [signals]);
+      useEffect(() => { selectedRef.current = selectedSignalId; }, [selectedSignalId]);
+
+      // Initialize noise floor
+      useEffect(() => {
+        const bins = 480;
+        noiseRef.current = Array.from({ length: bins }, (_, i) => {
+          const x = i / bins;
+          // Slightly higher noise around busy bands
+          let base = -102 + Math.random() * 6;
+          if (x > 0.38 && x < 0.43) base += 4;
+          if (x > 0.30 && x < 0.36) base += 2;
+          return base;
+        });
+      }, []);
+
+      // Build a peak profile into the bins
+      const buildSpectrum = useCallback((time, sigs) => {
+        const bins = 480;
+        const values = new Float32Array(bins);
+        for (let i = 0; i < bins; i++) {
+          // Animated noise
+          const drift = Math.sin(time * 0.0008 + i * 0.12) * 1.5 + Math.sin(time * 0.0017 + i * 0.04) * 1.2;
+          const jitter = (Math.random() - 0.5) * 2.2;
+          values[i] = (noiseRef.current[i] ?? -100) + drift + jitter;
+          // subtle band floor lifts
+          const ghz = (i / bins) * 6;
+          for (const b of BANDS) {
+            if (ghz >= b.start && ghz <= b.end) values[i] += 1.8;
+          }
+        }
+        // Inject signals
+        sigs.forEach(sig => {
+          const centerBin = (sig.freq / 6) * bins;
+          const bwBins = Math.max(3, (sig.bw / 6) * bins);
+          for (let i = 0; i < bins; i++) {
+            const dist = (i - centerBin) / (bwBins * 0.35);
+            const gaussian = Math.exp(-0.5 * dist * dist);
+            const ripple = 1 + 0.05 * Math.sin(time * 0.004 + i * 0.3);
+            const peak = (sig.power - (-105)) * gaussian * ripple;
+            if (peak > 0) values[i] += peak;
+            // side lobes
+            const side = Math.exp(-0.5 * Math.pow((Math.abs(i - centerBin) - bwBins * 0.6) / (bwBins * 0.2), 2)) * 0.15;
+            values[i] += (sig.power - (-105)) * side * ripple;
+          }
+        });
+        // clamp
+        for (let i = 0; i < bins; i++) {
+          values[i] = Math.max(-115, Math.min(-18, values[i]));
+        }
+        return values;
+      }, []);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        const container = containerRef.current;
+        if (!canvas || !container) return;
+
+        const draw = (time) => {
+          const dpr = window.devicePixelRatio || 1;
+          const rect = container.getBoundingClientRect();
+          const W = Math.floor(rect.width);
+          const H = Math.floor(rect.height);
+          if (W < 10 || H < 10) { animRef.current = requestAnimationFrame(draw); return; }
+          if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+            canvas.width = W * dpr;
+            canvas.height = H * dpr;
+            canvas.style.width = W + 'px';
+            canvas.style.height = H + 'px';
+          }
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, W, H);
+
+          const sigs = signalsRef.current;
+          const selectedSignalId = selectedRef.current;
+          const scanPulse = scanPulseRef ? scanPulseRef.current : 0;
+
+          // Plot area
+          const pad = { top: 18, right: 18, bottom: 30, left: 52 };
+          const pw = W - pad.left - pad.right;
+          const ph = H - pad.top - pad.bottom;
+          const minDb = -115;
+          const maxDb = -15;
+
+          const yForDb = (db) => pad.top + (1 - (db - minDb) / (maxDb - minDb)) * ph;
+          const xForFreq = (ghz) => pad.left + (ghz / 6) * pw;
+
+          // Background
+          ctx.fillStyle = '#0A0F15';
+          ctx.fillRect(pad.left, pad.top, pw, ph);
+
+          // Frequency band zones
+          BANDS.forEach(b => {
+            const x1 = xForFreq(b.start);
+            const x2 = xForFreq(b.end);
+            ctx.fillStyle = 'rgba(46, 125, 107, 0.07)';
+            ctx.fillRect(x1, pad.top, x2 - x1, ph);
+            ctx.strokeStyle = 'rgba(46, 125, 107, 0.18)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x1 + 0.5, pad.top + 0.5, x2 - x1 - 1, ph - 1);
+            // label
+            ctx.fillStyle = 'rgba(130, 180, 170, 0.7)';
+            ctx.font = '9px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            const lx = (x1 + x2) / 2;
+            if (x2 - x1 > 28) {
+              ctx.fillText(b.name, lx, pad.top + 12);
+            }
+          });
+
+          // Grid lines (dB)
+          ctx.font = '10px JetBrains Mono, monospace';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          for (let db = -110; db <= -20; db += 10) {
+            const y = yForDb(db);
+            ctx.strokeStyle = db === -80 ? 'rgba(70, 90, 120, 0.35)' : 'rgba(42, 52, 68, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y + 0.5);
+            ctx.lineTo(pad.left + pw, y + 0.5);
+            ctx.stroke();
+            ctx.fillStyle = '#6F7D91';
+            ctx.fillText(db.toString(), pad.left - 6, y);
+          }
+          // dB label
+          ctx.save();
+          ctx.translate(12, pad.top + ph / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#6F7D91';
+          ctx.font = '10px Inter, sans-serif';
+          ctx.fillText('Power (dBm)', 0, 0);
+          ctx.restore();
+
+          // Grid lines (freq)
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          for (let g = 0; g <= 6; g += 0.5) {
+            const x = xForFreq(g);
+            const major = g % 1 === 0;
+            ctx.strokeStyle = major ? 'rgba(55, 70, 92, 0.6)' : 'rgba(42, 52, 68, 0.35)';
+            ctx.beginPath();
+            ctx.moveTo(x + 0.5, pad.top);
+            ctx.lineTo(x + 0.5, pad.top + ph);
+            ctx.stroke();
+            if (major) {
+              ctx.fillStyle = '#7A879A';
+              ctx.font = '10px JetBrains Mono, monospace';
+              ctx.fillText(g.toFixed(1), x, pad.top + ph + 6);
+            }
+          }
+          // freq label
+          ctx.fillStyle = '#6F7D91';
+          ctx.font = '10px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Frequency (GHz)', pad.left + pw / 2, H - 2);
+
+          // Spectrum trace
+          const values = buildSpectrum(time, sigs);
+          const bins = values.length;
+
+          // Fill under curve
+          ctx.beginPath();
+          for (let i = 0; i < bins; i++) {
+            const x = pad.left + (i / (bins - 1)) * pw;
+            const y = yForDb(values[i]);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.lineTo(pad.left + pw, pad.top + ph);
+          ctx.lineTo(pad.left, pad.top + ph);
+          ctx.closePath();
+          const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + ph);
+          grad.addColorStop(0, 'rgba(0, 229, 255, 0.28)');
+          grad.addColorStop(0.5, 'rgba(0, 229, 255, 0.08)');
+          grad.addColorStop(1, 'rgba(0, 229, 255, 0.0)');
+          ctx.fillStyle = grad;
+          ctx.fill();
+
+          // Line
+          ctx.beginPath();
+          for (let i = 0; i < bins; i++) {
+            const x = pad.left + (i / (bins - 1)) * pw;
+            const y = yForDb(values[i]);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = '#35DFFF';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Peak markers for signals
+          sigs.forEach(sig => {
+            const x = xForFreq(sig.freq);
+            const y = yForDb(sig.power + 2);
+            const isSelected = sig.id === selectedSignalId;
+            const isThreat = sig.type === 'threat';
+            const color = isThreat ? '#EF4444' : (sig.protocol.includes('Jamming') ? '#F59E0B' : '#00E5FF');
+            const labelColor = isThreat ? '#FF8A8A' : '#9FEFFF';
+
+            // vertical marker line
+            ctx.strokeStyle = isThreat ? 'rgba(239,68,68,0.35)' : 'rgba(0,229,255,0.25)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x + 0.5, y + 8);
+            ctx.lineTo(x + 0.5, pad.top + ph);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // diamond marker
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillStyle = color;
+            ctx.fillRect(-4, -4, 8, 8);
+            if (isSelected) {
+              ctx.strokeStyle = '#FFFFFF';
+              ctx.lineWidth = 1.5;
+              ctx.strokeRect(-5, -5, 10, 10);
+            }
+            ctx.restore();
+
+            // label tag
+            const label = sig.protocol.length > 22 ? sig.protocol.slice(0, 20) + '…' : sig.protocol;
+            ctx.font = '9px JetBrains Mono, monospace';
+            const textW = ctx.measureText(label).width;
+            const tagW = textW + 10;
+            const tagH = 16;
+            let tagX = x - tagW / 2;
+            let tagY = y - 24;
+            // keep in bounds
+            if (tagX < pad.left + 2) tagX = pad.left + 2;
+            if (tagX + tagW > pad.left + pw - 2) tagX = pad.left + pw - tagW - 2;
+            if (tagY < pad.top + 14) tagY = y + 12;
+
+            ctx.fillStyle = isThreat ? 'rgba(60, 16, 16, 0.92)' : 'rgba(10, 30, 38, 0.92)';
+            ctx.strokeStyle = isThreat ? 'rgba(239,68,68,0.7)' : 'rgba(0,229,255,0.55)';
+            ctx.lineWidth = 1;
+            roundRect(ctx, tagX, tagY, tagW, tagH, 3);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = labelColor;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, tagX + 5, tagY + tagH / 2 + 0.5);
+
+            // threat pulse ring
+            if (isThreat) {
+              const pulse = (Math.sin(time * 0.006) + 1) / 2;
+              ctx.beginPath();
+              ctx.arc(x, y, 10 + pulse * 8, 0, Math.PI * 2);
+              ctx.strokeStyle = `rgba(239,68,68,${0.35 * (1 - pulse)})`;
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+            }
+          });
+
+          // Scan pulse overlay
+          if (scanPulse > 0) {
+            const px = pad.left + scanPulse * pw;
+            const grad2 = ctx.createLinearGradient(px - 80, 0, px + 10, 0);
+            grad2.addColorStop(0, 'rgba(0,229,255,0)');
+            grad2.addColorStop(0.8, 'rgba(0,229,255,0.08)');
+            grad2.addColorStop(1, 'rgba(0,229,255,0.35)');
+            ctx.fillStyle = grad2;
+            ctx.fillRect(px - 80, pad.top, 90, ph);
+            ctx.strokeStyle = 'rgba(120,245,255,0.8)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(px + 0.5, pad.top);
+            ctx.lineTo(px + 0.5, pad.top + ph);
+            ctx.stroke();
+          }
+
+          animRef.current = requestAnimationFrame(draw);
+        };
+
+        animRef.current = requestAnimationFrame(draw);
+        return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+      }, [buildSpectrum]);
+
+      // Click handling
+      const handleClick = (e) => {
+        const canvas = canvasRef.current;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const pad = { left: 52, right: 18, top: 18, bottom: 30 };
+        const pw = rect.width - pad.left - pad.right;
+        const freq = ((x - pad.left) / pw) * 6;
+        // find nearest signal
+        let nearest = null;
+        let minDist = Infinity;
+        signalsRef.current.forEach(s => {
+          const d = Math.abs(s.freq - freq);
+          if (d < minDist) { minDist = d; nearest = s; }
+        });
+        if (nearest && minDist < 0.25) onSelectSignal(nearest.id);
+      };
+
+      return (
+        <div ref={containerRef} className="w-full h-full relative cursor-crosshair" onClick={handleClick}>
+          <canvas ref={canvasRef} className="block w-full h-full" />
+        </div>
+      );
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    /***********************
+     * WATERFALL DISPLAY
+     ***********************/
+    function Waterfall({ signals }) {
+      const canvasRef = useRef(null);
+      const containerRef = useRef(null);
+      const animRef = useRef(null);
+      const signalsRef = useRef(signals);
+      const lastRowRef = useRef(0);
+      const noiseRef = useRef([]);
+
+      useEffect(() => { signalsRef.current = signals; }, [signals]);
+
+      useEffect(() => {
+        const bins = 320;
+        noiseRef.current = Array.from({ length: bins }, () => -105 + Math.random() * 6);
+      }, []);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        const container = containerRef.current;
+        if (!canvas || !container) return;
+        const ctx = canvas.getContext('2d');
+
+        const draw = (time) => {
+          const dpr = window.devicePixelRatio || 1;
+          const rect = container.getBoundingClientRect();
+          const W = Math.floor(rect.width);
+          const H = Math.floor(rect.height);
+          if (W < 10 || H < 10) { animRef.current = requestAnimationFrame(draw); return; }
+          if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+            canvas.width = W * dpr;
+            canvas.height = H * dpr;
+            canvas.style.width = W + 'px';
+            canvas.style.height = H + 'px';
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = '#05090D';
+            ctx.fillRect(0, 0, W, H);
+          }
+
+          // Scroll down every ~60ms
+          if (time - lastRowRef.current > 70) {
+            lastRowRef.current = time;
+            const bins = 320;
+            // shift image down by 2px
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            const img = ctx.getImageData(0, 0, canvas.width, canvas.height - 2 * dpr);
+            ctx.putImageData(img, 0, 2 * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // draw new top row
+            const row = new Float32Array(bins);
+            for (let i = 0; i < bins; i++) {
+              row[i] = (noiseRef.current[i] ?? -105) + (Math.random() - 0.5) * 4;
+              const ghz = (i / bins) * 6;
+              for (const b of BANDS) { if (ghz >= b.start && ghz <= b.end) row[i] += 1.5; }
+            }
+            signalsRef.current.forEach(sig => {
+              const center = (sig.freq / 6) * bins;
+              const bw = Math.max(2, (sig.bw / 6) * bins);
+              for (let i = 0; i < bins; i++) {
+                const dist = (i - center) / (bw * 0.35);
+                const g = Math.exp(-0.5 * dist * dist);
+                row[i] += (sig.power + 105) * g * (0.9 + Math.random() * 0.2);
+              }
+            });
+
+            // Render row as 2px high strip
+            for (let x = 0; x < W; x++) {
+              const bi = Math.floor((x / W) * bins);
+              const v = row[bi];
+              const t = Math.max(0, Math.min(1, (v - (-110)) / ((-35) - (-110))));
+              // color map: dark blue -> cyan -> yellow -> red
+              let r, g, b;
+              if (t < 0.5) {
+                const k = t / 0.5;
+                r = Math.round(10 + k * 0);
+                g = Math.round(25 + k * 180);
+                b = Math.round(45 + k * 200);
+              } else {
+                const k = (t - 0.5) / 0.5;
+                r = Math.round(0 + k * 255);
+                g = Math.round(205 + k * (90 - 205));
+                b = Math.round(245 + k * (60 - 245));
+              }
+              ctx.fillStyle = `rgb(${r},${g},${b})`;
+              ctx.fillRect(x, 0, 1, 2);
+            }
+
+            // Band markers (subtle)
+            ctx.fillStyle = 'rgba(255,255,255,0.08)';
+            [0.868, 1.8, 2.44, 3.5, 5.8].forEach(f => {
+              const x = (f / 6) * W;
+              ctx.fillRect(x, 0, 1, 2);
+            });
+          }
+
+          animRef.current = requestAnimationFrame(draw);
+        };
+
+        animRef.current = requestAnimationFrame(draw);
+        return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+      }, []);
+
+      return (
+        <div ref={containerRef} className="w-full h-full relative">
+          <canvas ref={canvasRef} className="block w-full h-full" />
+          <div className="absolute top-1 left-2 text-[8px] font-mono text-[#7FA6B3] bg-[#0A1016]/70 px-1 rounded">WATERFALL (TIME ↓)</div>
+          <div className="absolute top-1 right-2 text-[8px] font-mono text-muted bg-[#0A1016]/70 px-1 rounded">0–6 GHz</div>
+        </div>
+      );
+    }
+
+    /***********************
+     * RADAR / GEOSPATIAL PLOT
+     ***********************/
+    function RadarPlot({ targets, selectedTargetId, onSelectTarget, sweepAngle, showTrails }) {
+      const size = 320;
+      const cx = size / 2;
+      const cy = size / 2;
+      const maxR = 138;
+
+      const rings = [0.25, 0.5, 0.75, 1.0];
+      const azimuths = [0, 45, 90, 135, 180, 225, 270, 315];
+
+      const pointFor = (angleDeg, radiusNorm) => {
+        const a = (angleDeg - 90) * Math.PI / 180;
+        const r = radiusNorm * maxR;
+        return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+      };
+
+      const sweepRad = (sweepAngle - 90) * Math.PI / 180;
+      const sweepX = cx + Math.cos(sweepRad) * maxR;
+      const sweepY = cy + Math.sin(sweepRad) * maxR;
+
+      // Sweep trail (fading arc)
+      const trailPath = () => {
+        const steps = 28;
+        let d = `M ${cx} ${cy}`;
+        for (let i = 0; i <= steps; i++) {
+          const a = ((sweepAngle - 35 + (i / steps) * 35) - 90) * Math.PI / 180;
+          d += ` L ${cx + Math.cos(a) * maxR} ${cy + Math.sin(a) * maxR}`;
+        }
+        return d + ' Z';
+      };
+
+      const colorFor = (type) => {
+        if (type === 'hostile') return { main: '#EF4444', glow: 'rgba(239,68,68,0.35)', label: '#FF9A9A' };
+        if (type === 'friendly') return { main: '#10B981', glow: 'rgba(16,185,129,0.35)', label: '#8AE6C3' };
+        return { main: '#F59E0B', glow: 'rgba(245,158,11,0.35)', label: '#FCD58A' };
+      };
+
+      return (
+        <div className="w-full flex items-center justify-center">
+          <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[340px] h-auto">
+            <defs>
+              <radialGradient id="radarBg" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#0E1A22" />
+                <stop offset="100%" stopColor="#080D12" />
+              </radialGradient>
+              <filter id="glowCyan">
+                <feGaussianBlur stdDeviation="2.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+              <filter id="glowRed">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            {/* Background */}
+            <circle cx={cx} cy={cy} r={maxR + 8} fill="#0A1016" stroke="#1F2937" strokeWidth="1" />
+            <circle cx={cx} cy={cy} r={maxR} fill="url(#radarBg)" stroke="#223041" strokeWidth="1" />
+
+            {/* Range rings */}
+            {rings.map((r, i) => (
+              <g key={r}>
+                <circle cx={cx} cy={cy} r={r * maxR} fill="none" stroke={i === rings.length - 1 ? '#2C3A4D' : '#1B2633'} strokeWidth="1" strokeDasharray={i === rings.length - 1 ? '' : '3 4'} />
+                <text x={cx + 4} y={cy - r * maxR - 3} fill="#5F6E82" fontSize="8" fontFamily="JetBrains Mono, monospace">{(r * 2).toFixed(1)} km</text>
+              </g>
+            ))}
+
+            {/* Azimuth lines */}
+            {azimuths.map(a => {
+              const p = pointFor(a, 1);
+              return <line key={a} x1={cx} y1={cy} x2={p.x} y2={p.y} stroke="#182230" strokeWidth="1" />;
+            })}
+
+            {/* Cardinal labels */}
+            {[
+              { a: 0, l: 'N' }, { a: 90, l: 'E' }, { a: 180, l: 'S' }, { a: 270, l: 'W' }
+            ].map(d => {
+              const p = pointFor(d.a, 1.12);
+              return <text key={d.l} x={p.x} y={p.y + 3} textAnchor="middle" fill="#7E8B9E" fontSize="10" fontFamily="Inter, sans-serif" fontWeight="600">{d.l}</text>;
+            })}
+
+            {/* Protected perimeter */}
+            <circle cx={cx} cy={cy} r={0.55 * maxR} fill="none" stroke="rgba(0,229,255,0.25)" strokeWidth="1" strokeDasharray="5 4" />
+            <text x={cx + 0.55 * maxR * 0.72} y={cy - 0.55 * maxR * 0.72 - 4} fill="rgba(0,229,255,0.55)" fontSize="7" fontFamily="JetBrains Mono, monospace">PROTECTED PERIMETER</text>
+
+            {/* Sweep trail */}
+            <path d={trailPath()} fill="rgba(0,229,255,0.07)" />
+
+            {/* Sweep line */}
+            <line x1={cx} y1={cy} x2={sweepX} y2={sweepY} stroke="#00E5FF" strokeWidth="1.8" filter="url(#glowCyan)" opacity="0.95" />
+            <circle cx={sweepX} cy={sweepY} r="2.5" fill="#9AF5FF" />
+
+            {/* Center */}
+            <circle cx={cx} cy={cy} r="5" fill="#0F1A22" stroke="#00E5FF" strokeWidth="1.2" />
+            <circle cx={cx} cy={cy} r="2" fill="#00E5FF" />
+
+            {/* Facility marker */}
+            <text x={cx} y={cy + 18} textAnchor="middle" fill="#6FA8B5" fontSize="7" fontFamily="JetBrains Mono, monospace">SENSOR NODE A1</text>
+
+            {/* Targets */}
+            {targets.map(t => {
+              const p = pointFor(t.angle, t.radius);
+              const c = colorFor(t.type);
+              const selected = t.id === selectedTargetId;
+              // trail (simple line showing heading)
+              const trailEnd = pointFor(t.angle + 180, Math.min(1, t.radius + 0.12));
+              return (
+                <g key={t.id} onClick={() => onSelectTarget(t.id)} style={{ cursor: 'pointer' }}>
+                  {showTrails && (
+                    <line x1={p.x} y1={p.y} x2={trailEnd.x} y2={trailEnd.y} stroke={c.main} strokeWidth="1" strokeDasharray="2 3" opacity="0.45" />
+                  )}
+                  {/* outer pulse for hostile */}
+                  {t.type === 'hostile' && (
+                    <circle cx={p.x} cy={p.y} r="10" fill="none" stroke={c.main} strokeWidth="0.8" opacity="0.4">
+                      <animate attributeName="r" values="8;14;8" dur="2.2s" repeatCount="indefinite" />
+                      <animate attributeName="opacity" values="0.5;0.1;0.5" dur="2.2s" repeatCount="indefinite" />
+                    </circle>
+                  )}
+                  {selected && <circle cx={p.x} cy={p.y} r="9" fill="none" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="2 2" />}
+                  <circle cx={p.x} cy={p.y} r="5.5" fill={c.glow} stroke={c.main} strokeWidth="1.2" />
+                  <circle cx={p.x} cy={p.y} r="2" fill={c.main} />
+                  {/* label */}
+                  <text x={p.x + 8} y={p.y - 6} fill={c.label} fontSize="7.5" fontFamily="JetBrains Mono, monospace" fontWeight="500">{t.id}</text>
+                  <text x={p.x + 8} y={p.y + 4} fill="#8A96A8" fontSize="6.5" fontFamily="Inter, sans-serif">{t.label}</text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      );
+    }
+
+    /***********************
+     * MAIN APP
+     ***********************/
+    function App() {
+      // Time & mode
+      const [utcTime, setUtcTime] = useState(nowUTC());
+      const [mode, setMode] = useState('Tactical Defense');
+      const [alertLevel, setAlertLevel] = useState('ELEVATED'); // NORMAL | ELEVATED | HIGH
+
+      // Fusion toggles
+      const [fusion, setFusion] = useState({ rf: true, acoustic: true, video: true });
+
+      // Spectrum & signals
+      const [signals, setSignals] = useState(BASE_SIGNALS);
+      const [selectedSignalId, setSelectedSignalId] = useState('s3');
+      const [scanActive, setScanActive] = useState(false);
+      const scanPulseRef = useRef(0);
+
+      // Radar / targets
+      const [targets, setTargets] = useState(INITIAL_TARGETS);
+      const [selectedTargetId, setSelectedTargetId] = useState('T-01');
+      const [sweepAngle, setSweepAngle] = useState(0);
+
+      // Events & status
+      const [events, setEvents] = useState(EVENT_SEED);
+      const [metrics, setMetrics] = useState({
+        channelEff: 96.2,
+        falseAlarmSuppression: 98.4,
+        jammingStatus: 'Ready',
+        jammingActive: false,
+        reallocated: 0,
+      });
+      const [fusionConfidence, setFusionConfidence] = useState({ rf: 94, acoustic: 81, video: 68, fused: 96 });
+      const [simCount, setSimCount] = useState(0);
+
+      // Refs for animation
+      const scanStartRef = useRef(null);
+      const simTimeoutsRef = useRef([]);
+
+      // UTC clock
+      useEffect(() => {
+        const t = setInterval(() => setUtcTime(nowUTC()), 1000);
+        return () => clearInterval(t);
+      }, []);
+
+      // Radar sweep animation
+      useEffect(() => {
+        let raf;
+        let last = performance.now();
+        const tick = (now) => {
+          const dt = (now - last) / 1000;
+          last = now;
+          setSweepAngle(a => (a + dt * 28) % 360); // 28 deg/sec
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(raf);
+      }, []);
+
+      // Gentle live metric drift
+      useEffect(() => {
+        const t = setInterval(() => {
+          setMetrics(m => ({
+            ...m,
+            channelEff: clamp(m.channelEff + (Math.random() - 0.5) * 0.6, 91, 99.5),
+            falseAlarmSuppression: clamp(m.falseAlarmSuppression + (Math.random() - 0.5) * 0.2, 97.5, 99.6),
+          }));
+          setFusionConfidence(f => {
+            // small drift but keep coherent
+            const rf = clamp(f.rf + (Math.random() - 0.5) * 2, 88, 98);
+            const acoustic = clamp(f.acoustic + (Math.random() - 0.5) * 3, 70, 92);
+            const video = clamp(f.video + (Math.random() - 0.5) * 3, 55, 86);
+            const activeCount = [fusion.rf, fusion.acoustic, fusion.video].filter(Boolean).length || 1;
+            const fusedBase = ( (fusion.rf ? rf : 0) + (fusion.acoustic ? acoustic : 0) + (fusion.video ? video : 0) ) / activeCount;
+            const fused = clamp(fusedBase + 6 + Math.random() * 2, 60, 99.2);
+            return { rf: Math.round(rf), acoustic: Math.round(acoustic), video: Math.round(video), fused: Math.round(fused * 10) / 10 };
+          });
+        }, 1800);
+        return () => clearInterval(t);
+      }, [fusion]);
+
+      // Clean up sim timeouts
+      useEffect(() => () => { simTimeoutsRef.current.forEach(clearTimeout); }, []);
+
+      const pushEvent = useCallback((evt) => {
+        setEvents(prev => [{ ...evt, id: uid(), ts: nowUTC() }, ...prev].slice(0, 40));
+      }, []);
+
+      const toggleFusion = (key) => {
+        setFusion(f => {
+          const next = { ...f, [key]: !f[key] };
+          // don't allow all off
+          if (!next.rf && !next.acoustic && !next.video) return f;
+          return next;
+        });
+        const name = key === 'rf' ? 'RF' : key === 'acoustic' ? 'Acoustic' : 'Video/EO';
+        pushEvent({ severity: 'info', msg: `${name} sensor layer ${!fusion[key] ? 'ENABLED' : 'DISABLED'} by operator. Fusion weights recalculated.`, source: 'ORCHESTRATOR' });
+      };
+
+      const runSimulation = () => {
+        if (scanActive) return;
+        setScanActive(true);
+        setSimCount(c => c + 1);
+        scanStartRef.current = performance.now();
+
+        // Animate scan pulse across spectrum (ref-driven to avoid re-rendering the canvas loop)
+        const duration = 2600;
+        const start = performance.now();
+        const animateScan = (now) => {
+          const p = Math.min(1, (now - start) / duration);
+          scanPulseRef.current = p;
+          if (p < 1) {
+            requestAnimationFrame(animateScan);
+          } else {
+            setTimeout(() => { scanPulseRef.current = 0; }, 250);
+          }
+        };
+        requestAnimationFrame(animateScan);
+
+        pushEvent({ severity: 'info', msg: 'Live scan simulation initiated. Sweeping 0–6 GHz, correlating tri-modal sensors...', source: 'ORCHESTRATOR' });
+
+        // Timed sequence of events
+        const t1 = setTimeout(() => {
+          pushEvent({ severity: 'warn', msg: 'Anomalous FHSS burst detected at 2.462 GHz. Bandwidth ~60 MHz. Not matching known Wi-Fi AP signature.', source: 'RF SENSOR' });
+          setSignals(prev => {
+            if (prev.find(s => s.id === 'threat-sim')) return prev;
+            // Add as a weaker "emerging" signal first
+            return [...prev, { ...SIMULATION_THREAT, id: 'threat-sim', power: -58, snr: 22.1, protocol: 'Unclassified FHSS Burst' }];
+          });
+          setSelectedSignalId('threat-sim');
+        }, 900);
+
+        const t2 = setTimeout(() => {
+          setSignals(prev => prev.map(s => s.id === 'threat-sim' ? { ...SIMULATION_THREAT, id: 'threat-sim' } : s));
+          pushEvent({ severity: 'warn', msg: 'RF classification updated: pattern consistent with UAV C2 frequency-hopping link (2.400–2.483 GHz). SNR 41.7 dB.', source: 'AI CORE' });
+          setFusionConfidence(f => ({ ...f, rf: 97, fused: 91.4 }));
+        }, 1700);
+
+        const t3 = setTimeout(() => {
+          pushEvent({ severity: 'ok', msg: 'Acoustic array confirms micro-Doppler rotor signature (quad-rotor profile). Bearing 052°, range ~0.84 km.', source: 'ACOUSTIC' });
+          setFusionConfidence(f => ({ ...f, acoustic: 93, fused: 96.8 }));
+        }, 2400);
+
+        const t4 = setTimeout(() => {
+          // Add/upgrade hostile target
+          setTargets(prev => {
+            const exists = prev.find(t => t.id === 'T-04');
+            if (exists) return prev.map(t => t.id === 'T-04' ? { ...t, radius: 0.36, conf: 0.97, vel: '16.8 m/s' } : t);
+            return [
+              { id: 'T-04', label: 'HOSTILE UAS (SIM)', angle: 48, radius: 0.72, type: 'hostile', alt: '118 m', vel: '14.2 m/s', bearing: '048°', conf: 0.72 },
+              ...prev
+            ];
+          });
+          setSelectedTargetId('T-04');
+          pushEvent({ severity: 'threat', msg: 'EO/IR camera confirms visual contact: small quadcopter, no transponder. Track T-04 created.', source: 'VIDEO/EO' });
+          setFusionConfidence(f => ({ ...f, video: 89, fused: 98.7 }));
+        }, 3200);
+
+        const t5 = setTimeout(() => {
+          setTargets(prev => prev.map(t => t.id === 'T-04' ? { ...t, radius: 0.40, conf: 0.98, vel: '16.8 m/s', alt: '112 m', bearing: '049°' } : t));
+          setAlertLevel('HIGH');
+          pushEvent({ severity: 'threat', msg: 'TRI-MODAL CONFIRMATION: Unauthorized UAV (T-04). RF+Acoustic+Video fused confidence 98.7%. Operator action required.', source: 'AI CORE' });
+          setMetrics(m => ({ ...m, falseAlarmSuppression: 99.1 }));
+          setScanActive(false);
+        }, 4200);
+
+        simTimeoutsRef.current.push(t1, t2, t3, t4, t5);
+      };
+
+      const handleTargetAction = (action) => {
+        const t = targets.find(x => x.id === selectedTargetId);
+        if (!t) return;
+        if (action === 'track') {
+          pushEvent({ severity: 'info', msg: `Track lock engaged on ${t.id} (${t.label}). EO gimbal and RF bearing tracker slaved to target.`, source: 'OPERATOR' });
+        } else if (action === 'evidence') {
+          pushEvent({ severity: 'ok', msg: `Evidence package logged for ${t.id}: RF IQ snapshot, acoustic signature, EO frame capture. Case #SH-${(Date.now()+'').slice(-6)}.`, source: 'OPERATOR' });
+        } else if (action === 'reallocate') {
+          setMetrics(m => ({ ...m, channelEff: clamp(m.channelEff - 1.2, 88, 99), reallocated: m.reallocated + 1, jammingStatus: 'Fallback Engaged' }));
+          pushEvent({ severity: 'warn', msg: `Adaptive fallback executed: command links reallocated away from 2.4 GHz interference. Channel efficiency rebalancing...`, source: 'ORCHESTRATOR' });
+          setTimeout(() => {
+            setMetrics(m => ({ ...m, channelEff: 97.8, jammingStatus: 'Ready' }));
+            pushEvent({ severity: 'ok', msg: 'Channel reallocation complete. Clean spectrum window secured at 5.18 GHz. Efficiency restored.', source: 'ORCHESTRATOR' });
+          }, 2200);
+        }
+      };
+
+      const selectedSignal = signals.find(s => s.id === selectedSignalId) || signals[0];
+      const selectedTarget = targets.find(t => t.id === selectedTargetId) || targets[0];
+
+      const alertStyles = {
+        'NORMAL':   { text: 'text-emeraldok', bg: 'bg-[#0D201A]', border: 'border-[#1F5A42]', dot: 'bg-emeraldok' },
+        'ELEVATED': { text: 'text-amberwarn', bg: 'bg-[#221A0B]', border: 'border-[#6A4F1A]', dot: 'bg-amberwarn' },
+        'HIGH':     { text: 'text-crimsonthreat', bg: 'bg-[#241010]', border: 'border-[#7A2A2A]', dot: 'bg-crimsonthreat' },
+      };
+      const alertStyle = alertStyles[alertLevel];
+
+      return (
+        <div className="min-h-screen w-full bg-obsidian text-[#D7DEE8] flex flex-col">
+          {/* TOP COMMAND BAR */}
+          <header className="shrink-0 border-b border-line bg-[#0C1117] px-4 py-3 flex items-center justify-between gap-4 flex-wrap">
+            {/* Left: Brand */}
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="flex items-center gap-3">
+                <div className="relative w-9 h-9 rounded bg-[#0A1C24] border border-[#1C4E5C] flex items-center justify-center text-cyanrf">
+                  <RadarIcon size={20} />
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emeraldok pulse-dot"></span>
+                </div>
+                <div className="leading-tight">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[17px] font-bold tracking-[0.08em] text-[#EEF4FB]">SPECTRUM HIVE</span>
+                    <span className="text-[9px] font-mono text-[#5F7D8A] tracking-wider hidden xl:inline">v2.4.1</span>
+                  </div>
+                  <div className="text-[9px] tracking-[0.18em] uppercase text-[#7E93A3]">Decode the spectrum for actionable intelligence</div>
+                </div>
+              </div>
+              <div className="hidden lg:flex items-center gap-2 pl-4 border-l border-line">
+                <span className="w-2 h-2 rounded-full bg-emeraldok pulse-dot"></span>
+                <span className="text-[10px] font-mono tracking-wider text-emeraldok">AI ORCHESTRATOR: ACTIVE</span>
+              </div>
+            </div>
+
+            {/* Center: Controls */}
+            <div className="flex items-center gap-3 flex-wrap justify-center">
+              <div className="flex items-center gap-2 px-2 py-1 rounded border border-[#18212C] bg-[#0A0F15] flex-wrap">
+                <span className="text-[9px] font-mono tracking-wider text-muted mr-1 px-1">TRI-MODAL FUSION</span>
+                <TogglePill active={fusion.rf} label="RF" icon={<RadioIcon size={13} />} onClick={() => toggleFusion('rf')} activeColor="cyan" />
+                <TogglePill active={fusion.acoustic} label="Acoustic" icon={<Volume2Icon size={13} />} onClick={() => toggleFusion('acoustic')} activeColor="green" />
+                <TogglePill active={fusion.video} label="Video/EO" icon={<CameraIcon size={13} />} onClick={() => toggleFusion('video')} activeColor="amber" />
+              </div>
+              <button
+                onClick={runSimulation}
+                disabled={scanActive}
+                className={`btn-press flex items-center gap-2 px-4 py-2 rounded border text-[11px] font-semibold tracking-wider uppercase transition-all ${
+                  scanActive
+                    ? 'bg-[#132833] border-[#1F5C70] text-[#7FDCEC] cursor-wait'
+                    : 'bg-[#0D2A33] border-[#1F7A90] text-cyanrf hover:bg-[#123642] hover:shadow-[0_0_16px_rgba(0,229,255,0.15)]'
+                }`}
+                title="Run a simulated drone detection event across RF, acoustic, and video sensors"
+              >
+                {scanActive ? (
+                  <>
+                    <span className="inline-block w-3.5 h-3.5 border-2 border-[#4ECFE2] border-t-transparent rounded-full animate-spin"></span>
+                    <span>Scanning...</span>
+                  </>
+                ) : (
+                  <>
+                    <PlayIcon size={13} />
+                    <span>Run Live Scan Simulation</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Right: Status */}
+            <div className="flex items-center gap-3 flex-wrap justify-end">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded border border-line bg-[#0A0F15]">
+                <ClockIcon size={13} className="text-muted" />
+                <span className="text-[11px] font-mono text-[#C9D5E3]">{utcTime}</span>
+                <span className="text-[9px] text-muted font-mono">UTC</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] tracking-wider text-muted uppercase">Mode</span>
+                <select
+                  value={mode}
+                  onChange={(e) => { setMode(e.target.value); pushEvent({severity:'info', msg:`Operational mode switched to ${e.target.value}.`, source:'OPERATOR'}); }}
+                  className="bg-[#121821] border border-line text-[#D7DEE8] text-[11px] font-mono rounded px-2 py-1.5 outline-none focus:border-[#2A6B7A] cursor-pointer"
+                >
+                  <option>Tactical Defense</option>
+                  <option>Smart City IoT</option>
+                  <option>Congested EW</option>
+                </select>
+              </div>
+              <div className={`flex items-center gap-2 px-3 py-1.5 rounded border ${alertStyle.bg} ${alertStyle.border}`}>
+                <span className={`w-2 h-2 rounded-full ${alertStyle.dot} ${alertLevel === 'HIGH' ? 'pulse-dot' : ''}`}></span>
+                <span className="text-[9px] tracking-wider text-muted uppercase">Alert</span>
+                <span className={`text-[11px] font-mono font-semibold ${alertStyle.text}`}>{alertLevel}</span>
+              </div>
+            </div>
+          </header>
+
+          {/* MAIN GRID */}
+          <main className="flex-1 p-3 grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+            {/* LEFT COLUMN */}
+            <div className="xl:col-span-3 flex flex-col gap-3 min-w-0">
+              <Panel
+                title="Airspace / Geospatial Plot"
+                icon={<CrosshairIcon size={14} />}
+                right={<span className="text-emeraldok">LIVE</span>}
+                className=""
+                bodyClassName="flex flex-col"
+              >
+                <div className="flex items-center justify-between mb-2 text-[10px] font-mono text-muted">
+                  <span>SECTOR: A1-NW</span>
+                  <span>RANGE: 2.0 KM</span>
+                </div>
+                <div className="flex items-center justify-center min-h-[280px]">
+                  <RadarPlot
+                    targets={targets}
+                    selectedTargetId={selectedTargetId}
+                    onSelectTarget={setSelectedTargetId}
+                    sweepAngle={sweepAngle}
+                    showTrails={true}
+                  />
+                </div>
+                {/* Selected target details */}
+                <div className="mt-2 border border-line rounded bg-[#0C1219] p-2">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center gap-2">
+                      <TargetIcon size={12} className={selectedTarget?.type === 'hostile' ? 'text-crimsonthreat' : selectedTarget?.type === 'friendly' ? 'text-emeraldok' : 'text-amberwarn'} />
+                      <span className="text-[10px] font-mono text-[#D7DEE8]">{selectedTarget?.id}</span>
+                      <span className="text-[10px] text-muted">{selectedTarget?.label}</span>
+                    </div>
+                    <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
+                      selectedTarget?.type === 'hostile' ? 'text-crimsonthreat border-[#5A2525] bg-[#1A1010]' :
+                      selectedTarget?.type === 'friendly' ? 'text-emeraldok border-[#1F4A3A] bg-[#0D1A16]' :
+                      'text-amberwarn border-[#5A4520] bg-[#1A160D]'
+                    }`}>{selectedTarget?.type?.toUpperCase()}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 text-[10px] font-mono">
+                    <div><div className="text-muted text-[9px] font-sans">ALT</div><div className="text-[#D7DEE8]">{selectedTarget?.alt}</div></div>
+                    <div><div className="text-muted text-[9px] font-sans">VEL</div><div className="text-[#D7DEE8]">{selectedTarget?.vel}</div></div>
+                    <div><div className="text-muted text-[9px] font-sans">BRG</div><div className="text-[#D7DEE8]">{selectedTarget?.bearing}</div></div>
+                    <div><div className="text-muted text-[9px] font-sans">CONF</div><div className="text-cyanrf">{Math.round((selectedTarget?.conf || 0) * 100)}%</div></div>
+                  </div>
+                </div>
+              </Panel>
+
+              <Panel
+                title="Tri-Modal Fusion Breakdown"
+                icon={<ActivityIcon size={14} />}
+                right={<span>REAL-TIME</span>}
+                className=""
+                bodyClassName="flex flex-col gap-3"
+              >
+                <FusionBar label="RF Domain" sub="Signal detection & protocol signature" value={fusion.rf ? fusionConfidence.rf : 0} color="#00E5FF" icon={<RadioIcon size={13} />} active={fusion.rf} />
+                <FusionBar label="Acoustic Domain" sub="Micro-Doppler / rotor signature" value={fusion.acoustic ? fusionConfidence.acoustic : 0} color="#10B981" icon={<Volume2Icon size={13} />} active={fusion.acoustic} />
+                <FusionBar label="Active AI Video" sub="Visual tracking & bounding-box conf." value={fusion.video ? fusionConfidence.video : 0} color="#F59E0B" icon={<CameraIcon size={13} />} active={fusion.video} />
+                <div className="mt-1 pt-3 border-t border-line">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center gap-2">
+                      <ZapIcon size={13} className="text-cyanrf" />
+                      <span className="text-[11px] font-semibold text-[#E6EDF6]">Fused Decision Score</span>
+                    </div>
+                    <span className="text-[14px] font-mono font-semibold text-cyanrf">{fusionConfidence.fused.toFixed(1)}%</span>
+                  </div>
+                  <div className="h-2.5 bg-[#0A1016] rounded border border-line overflow-hidden">
+                    <div className="h-full rounded transition-all duration-700" style={{ width: `${fusionConfidence.fused}%`, background: 'linear-gradient(90deg, #00A8BD, #00E5FF, #5CF2FF)' }}></div>
+                  </div>
+                  <div className="mt-1.5 flex justify-between text-[9px] font-mono text-muted">
+                    <span>Late-fusion ensemble (weighted Bayesian)</span>
+                    <span className="text-emeraldok">FALSE ALARM SUPPRESSION: ON</span>
+                  </div>
+                </div>
+              </Panel>
+            </div>
+
+            {/* CENTER COLUMN */}
+            <div className="xl:col-span-6 flex flex-col gap-3 min-w-0">
+              <Panel
+                title="Real-Time 0–6 GHz RF Spectrum Analyzer"
+                icon={<WavesIcon size={14} />}
+                right={
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span>RBW: 25 kHz</span>
+                    <span>SPAN: 6.0 GHz</span>
+                    <span className="text-cyanrf flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-cyanrf pulse-dot"></span>LIVE FFT</span>
+                  </div>
+                }
+                className=""
+                bodyClassName="flex flex-col p-0"
+              >
+                <div className="px-3 py-2 border-b border-line flex items-center justify-between gap-3 bg-[#0D131A] flex-wrap">
+                  <div className="flex items-center gap-4 text-[10px] font-mono flex-wrap">
+                    <span className="text-muted">NOISE FLOOR: <span className="text-[#B8C7DA]">-108 dBm</span></span>
+                    <span className="text-muted">PEAK: <span className="text-cyanrf">{Math.max(...signals.map(s=>s.power))} dBm</span></span>
+                    <span className="text-muted">SIGNALS: <span className="text-[#B8C7DA]">{signals.length} detected</span></span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[9px]">
+                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-[#00E5FF]"></span><span className="text-muted">Nominal</span></span>
+                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-[#F59E0B]"></span><span className="text-muted">Anomaly</span></span>
+                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-[#EF4444]"></span><span className="text-muted">Threat</span></span>
+                  </div>
+                </div>
+                <div className="p-2 flex flex-col gap-2">
+                  <div className="h-[340px] md:h-[400px] xl:h-[420px] border border-[#18212C] rounded bg-[#080C12] overflow-hidden">
+                    <SpectrumAnalyzer
+                      signals={signals}
+                      selectedSignalId={selectedSignalId}
+                      onSelectSignal={setSelectedSignalId}
+                      scanPulseRef={scanPulseRef}
+                    />
+                  </div>
+                  <div className="h-[120px] md:h-[140px] border border-[#18212C] rounded bg-[#05090D] overflow-hidden relative">
+                    <Waterfall signals={signals} />
+                  </div>
+                </div>
+
+                {/* Signal Inspector */}
+                <div className="px-3 pb-3">
+                  <div className="border border-line rounded bg-[#0C1219]">
+                    <div className="px-3 py-2 border-b border-line flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <ChevronRightIcon size={13} className="text-cyanrf" />
+                        <span className="text-[10px] font-semibold tracking-[0.12em] uppercase text-[#C9D5E3]">Signal Inspector</span>
+                        <span className="text-[10px] font-mono text-muted">Selected peak details</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {selectedSignal?.type === 'threat' ? (
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded border border-[#6A2A2A] bg-[#1E1010] text-crimsonthreat">THREAT CLASSIFICATION</span>
+                        ) : (
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded border border-[#1F5A42] bg-[#0D1A16] text-emeraldok">CLASSIFIED</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                      <div className="sm:col-span-2">
+                        <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Protocol / Classification</div>
+                        <div className={`text-[12px] font-medium ${selectedSignal?.type === 'threat' ? 'text-[#FF9A9A]' : 'text-[#E8EEF7]'}`}>{selectedSignal?.protocol}</div>
+                        <div className="text-[10px] text-muted mt-1 leading-relaxed">{selectedSignal?.note}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Center Freq</div>
+                        <div className="text-[13px] font-mono text-cyanrf">{formatFreq(selectedSignal?.freq || 0)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Bandwidth</div>
+                        <div className="text-[13px] font-mono text-[#D7DEE8]">{((selectedSignal?.bw || 0) * 1000).toFixed(0)} kHz</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Power / SNR</div>
+                        <div className="text-[13px] font-mono text-[#D7DEE8]">{selectedSignal?.power} dBm</div>
+                        <div className="text-[10px] font-mono text-muted">SNR {selectedSignal?.snr} dB</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Modulation (AI)</div>
+                        <div className="text-[12px] font-mono text-[#D7DEE8]">{selectedSignal?.modulation}</div>
+                        <div className="mt-2 flex gap-1 flex-wrap">
+                          <button onClick={() => { pushEvent({severity:'info', msg:`Signal ${formatFreq(selectedSignal.freq)} pinned to watchlist. Continuous monitoring enabled.`, source:'OPERATOR'}); }}
+                            className="btn-press px-2 py-1 rounded border border-line bg-[#121821] text-[9px] font-mono text-[#B8C7DA] hover:border-[#3A4A5F] hover:text-white">
+                            Watch
+                          </button>
+                          <button onClick={() => { pushEvent({severity:'ok', msg:`IQ capture saved for ${selectedSignal.protocol} at ${formatFreq(selectedSignal.freq)}.`, source:'OPERATOR'}); }}
+                            className="btn-press px-2 py-1 rounded border border-line bg-[#121821] text-[9px] font-mono text-[#B8C7DA] hover:border-[#3A4A5F] hover:text-white">
+                            Capture
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Panel>
+            </div>
+
+            {/* RIGHT COLUMN */}
+            <div className="xl:col-span-3 flex flex-col gap-3 min-w-0">
+              <Panel
+                title="Active Threat / Anomaly Feed"
+                icon={<AlertTriangleIcon size={14} />}
+                right={<span className="text-muted">{events.length} EVENTS</span>}
+                className=""
+                bodyClassName="flex flex-col p-0"
+              >
+                <div className="px-3 py-2 border-b border-line bg-[#0D131A] flex items-center justify-between text-[9px] font-mono text-muted">
+                  <span>LIVE EVENT STREAM</span>
+                  <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emeraldok pulse-dot"></span>INGESTING</span>
+                </div>
+                <div className="max-h-[320px] xl:max-h-[420px] overflow-y-auto p-2 space-y-2">
+                  {events.map(ev => {
+                    const s = SEVERITY_STYLES[ev.severity] || SEVERITY_STYLES.info;
+                    return (
+                      <div key={ev.id} className={`p-2 rounded border ${s.border} ${s.bg} fade-in`}>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: s.dot }}></span>
+                            <span className={`text-[9px] font-mono font-semibold ${s.color}`}>{s.label}</span>
+                            <span className="text-[9px] font-mono text-muted truncate">{ev.source}</span>
+                          </div>
+                          <span className="text-[9px] font-mono text-[#6F7D91] shrink-0">{ev.ts}</span>
+                        </div>
+                        <p className="text-[10px] leading-relaxed text-[#C5D0DE]">{ev.msg}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+
+              <Panel
+                title="Resilience & Anti-Jamming"
+                icon={<ShieldIcon size={14} />}
+                right={<span className={metrics.jammingStatus === 'Ready' ? 'text-emeraldok' : 'text-amberwarn'}>{metrics.jammingStatus === 'Ready' ? 'NOMINAL' : 'ADAPTING'}</span>}
+                className=""
+                bodyClassName="flex flex-col gap-3"
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-2 rounded border border-line bg-[#0C1219]">
+                    <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Channel Allocation Efficiency</div>
+                    <div className="flex items-end gap-2">
+                      <span className="text-[20px] font-mono font-semibold text-cyanrf leading-none">{metrics.channelEff.toFixed(1)}%</span>
+                      <span className="text-[9px] text-emeraldok mb-0.5">▲ optimized</span>
+                    </div>
+                    <div className="mt-2 h-1.5 bg-[#0A1016] rounded overflow-hidden border border-[#18212C]">
+                      <div className="h-full bg-cyanrf transition-all duration-700" style={{ width: `${metrics.channelEff}%` }}></div>
+                    </div>
+                  </div>
+                  <div className="p-2 rounded border border-line bg-[#0C1219]">
+                    <div className="text-[9px] text-muted uppercase tracking-wider mb-1">False Alarm Suppression</div>
+                    <div className="flex items-end gap-2">
+                      <span className="text-[20px] font-mono font-semibold text-emeraldok leading-none">{metrics.falseAlarmSuppression.toFixed(1)}%</span>
+                      <span className="text-[9px] text-muted mb-0.5">tri-modal</span>
+                    </div>
+                    <div className="mt-2 h-1.5 bg-[#0A1016] rounded overflow-hidden border border-[#18212C]">
+                      <div className="h-full bg-emeraldok transition-all duration-700" style={{ width: `${metrics.falseAlarmSuppression}%` }}></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 text-[10px]">
+                  <div className="flex items-center justify-between py-1.5 border-b border-[#18212C]">
+                    <span className="text-muted">Jamming Mitigation Status</span>
+                    <span className={`font-mono flex items-center gap-1.5 ${metrics.jammingStatus === 'Ready' ? 'text-emeraldok' : 'text-amberwarn'}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${metrics.jammingStatus === 'Ready' ? 'bg-emeraldok' : 'bg-amberwarn pulse-dot'}`}></span>
+                      Adaptive Fallback: {metrics.jammingStatus}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-[#18212C]">
+                    <span className="text-muted">Monitored Spectrum</span>
+                    <span className="font-mono text-[#D7DEE8]">0 MHz – 6,000 MHz</span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-[#18212C]">
+                    <span className="text-muted">Active Sensor Layers</span>
+                    <span className="font-mono text-[#D7DEE8]">{[fusion.rf && 'RF', fusion.acoustic && 'Acoustic', fusion.video && 'EO'].filter(Boolean).join(' + ')}</span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="text-muted">Channel Reallocations (session)</span>
+                    <span className="font-mono text-[#D7DEE8]">{metrics.reallocated}</span>
+                  </div>
+                </div>
+              </Panel>
+
+              <Panel
+                title="Operator Actions"
+                icon={<LockIcon size={14} />}
+                right={<span className="text-muted">TARGET: {selectedTarget?.id || 'NONE'}</span>}
+                className=""
+                bodyClassName="space-y-2"
+              >
+                <div className="text-[10px] text-muted mb-1">
+                  Actions apply to selected target: <span className="font-mono text-[#D7DEE8]">{selectedTarget?.id}</span> <span className="text-[#8A96A8]">({selectedTarget?.label})</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button onClick={() => handleTargetAction('track')} className="btn-press px-2 py-2 rounded border border-[#1F6B7A] bg-[#0A2430] text-cyanrf text-[10px] font-semibold tracking-wide hover:bg-[#103242] transition-colors flex flex-col items-center gap-1">
+                    <CrosshairIcon size={14} />
+                    <span>Track Lock</span>
+                  </button>
+                  <button onClick={() => handleTargetAction('evidence')} className="btn-press px-2 py-2 rounded border border-[#2A5A45] bg-[#0E211A] text-emeraldok text-[10px] font-semibold tracking-wide hover:bg-[#143026] transition-colors flex flex-col items-center gap-1">
+                    <CheckCircleIcon size={14} />
+                    <span>Log Evidence</span>
+                  </button>
+                  <button onClick={() => handleTargetAction('reallocate')} className="btn-press px-2 py-2 rounded border border-[#6A4F1A] bg-[#211A0B] text-amberwarn text-[10px] font-semibold tracking-wide hover:bg-[#2C2210] transition-colors flex flex-col items-center gap-1">
+                    <WifiIcon size={14} />
+                    <span>Reallocate CH</span>
+                  </button>
+                </div>
+                <div className="pt-2 border-t border-line flex items-center justify-between text-[9px] font-mono text-muted">
+                  <span>AUTH: OPERATOR-01</span>
+                  <span>RULES OF ENGAGEMENT: MONITOR</span>
+                </div>
+              </Panel>
+            </div>
+          </main>
+
+          {/* BOTTOM STATUS BAR */}
+          <footer className="shrink-0 border-t border-line bg-[#0A0F14] px-4 py-2 flex items-center justify-between gap-3 flex-wrap text-[9px] font-mono text-muted">
+            <div className="flex items-center gap-4 flex-wrap">
+              <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emeraldok"></span>SYSTEM NOMINAL</span>
+              <span>NODE: A1-NW-01</span>
+              <span>LINK: ENCRYPTED AES-256</span>
+              <span>LATENCY: 12 ms</span>
+            </div>
+            <div className="flex items-center gap-4 flex-wrap">
+              <span>SPECTRUM HIVE // AI-NATIVE MULTI-MODAL SENSING</span>
+              <span>0–6 GHz COVERAGE</span>
+              <span className="text-[#6FA8B5]">{mode.toUpperCase()}</span>
+            </div>
+          </footer>
+        </div>
+      );
+    }
+
+    /***********************
+     * FUSION BAR COMPONENT
+     ***********************/
+    function FusionBar({ label, sub, value, color, icon, active }) {
+      return (
+        <div className={`transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-45'}`}>
+          <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span style={{ color: active ? color : '#6B7280' }}>{icon}</span>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#DCE5F1] leading-tight">{label}</div>
+                <div className="text-[9px] text-muted truncate">{sub}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[9px] font-mono text-muted">{active ? 'ACTIVE' : 'OFFLINE'}</span>
+              <span className="text-[12px] font-mono font-medium" style={{ color: active ? color : '#6B7280' }}>{active ? value + '%' : '--'}</span>
+            </div>
+          </div>
+          <div className="h-2 bg-[#0A1016] rounded border border-line overflow-hidden">
+            <div
+              className="h-full rounded transition-all duration-700"
+              style={{ width: active ? `${value}%` : '0%', background: `linear-gradient(90deg, ${color}88, ${color})` }}
+            ></div>
+          </div>
+        </div>
+      );
+    }
+
+    function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+    // Render
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
