@@ -853,10 +853,16 @@
       });
       const [fusionConfidence, setFusionConfidence] = useState({ rf: 94, acoustic: 81, video: 68, fused: 96 });
       const [simCount, setSimCount] = useState(0);
+      const [eventFilter, setEventFilter] = useState('ALL');
+      const [paused, setPaused] = useState(false);
+      const [lastAction, setLastAction] = useState('System initialized. Monitoring spectrum.');
 
       // Refs for animation
       const scanStartRef = useRef(null);
       const simTimeoutsRef = useRef([]);
+      const pausedRef = useRef(false);
+
+      useEffect(() => { pausedRef.current = paused; }, [paused]);
 
       // UTC clock
       useEffect(() => {
@@ -881,6 +887,7 @@
       // Gentle live metric drift
       useEffect(() => {
         const t = setInterval(() => {
+          if (pausedRef.current) return;
           setMetrics(m => ({
             ...m,
             channelEff: clamp(m.channelEff + (Math.random() - 0.5) * 0.6, 91, 99.5),
@@ -904,7 +911,8 @@
       useEffect(() => () => { simTimeoutsRef.current.forEach(clearTimeout); }, []);
 
       const pushEvent = useCallback((evt) => {
-        setEvents(prev => [{ ...evt, id: uid(), ts: nowUTC() }, ...prev].slice(0, 40));
+        setEvents(prev => [{ ...evt, id: uid(), ts: nowUTC() }, ...prev].slice(0, 60));
+        if (evt.msg) setLastAction(evt.msg);
       }, []);
 
       const toggleFusion = (key) => {
@@ -998,15 +1006,80 @@
         } else if (action === 'reallocate') {
           setMetrics(m => ({ ...m, channelEff: clamp(m.channelEff - 1.2, 88, 99), reallocated: m.reallocated + 1, jammingStatus: 'Fallback Engaged' }));
           pushEvent({ severity: 'warn', msg: `Adaptive fallback executed: command links reallocated away from 2.4 GHz interference. Channel efficiency rebalancing...`, source: 'ORCHESTRATOR' });
-          setTimeout(() => {
+          const tmr = setTimeout(() => {
             setMetrics(m => ({ ...m, channelEff: 97.8, jammingStatus: 'Ready' }));
             pushEvent({ severity: 'ok', msg: 'Channel reallocation complete. Clean spectrum window secured at 5.18 GHz. Efficiency restored.', source: 'ORCHESTRATOR' });
           }, 2200);
+          simTimeoutsRef.current.push(tmr);
+        }
+      };
+
+      const resetScenario = () => {
+        simTimeoutsRef.current.forEach(clearTimeout);
+        simTimeoutsRef.current = [];
+        scanPulseRef.current = 0;
+        setScanActive(false);
+        setSignals(BASE_SIGNALS);
+        setSelectedSignalId('s3');
+        setTargets(INITIAL_TARGETS);
+        setSelectedTargetId('T-01');
+        setAlertLevel('ELEVATED');
+        setMetrics({ channelEff: 96.2, falseAlarmSuppression: 98.4, jammingStatus: 'Ready', jammingActive: false, reallocated: 0 });
+        setFusionConfidence({ rf: 94, acoustic: 81, video: 68, fused: 96 });
+        setEventFilter('ALL');
+        setEvents([
+          { id: uid(), ts: nowUTC(), severity: 'ok', msg: 'Scenario reset. Baseline monitoring restored across 0–6 GHz.', source: 'SYSTEM' },
+          ...EVENT_SEED.map(e => ({...e, id: uid()}))
+        ].slice(0, 40));
+        setLastAction('Scenario reset to baseline.');
+      };
+
+      const exportReport = () => {
+        const report = {
+          generatedAt: new Date().toISOString(),
+          system: 'Spectrum Hive C2 Demo',
+          mode,
+          alertLevel,
+          fusion,
+          metrics,
+          fusionConfidence,
+          selectedTarget: targets.find(t => t.id === selectedTargetId) || null,
+          targets,
+          signals: signals.map(s => ({ id: s.id, protocol: s.protocol, freqGHz: s.freq, bandwidthGHz: s.bw, powerDbm: s.power, snrDb: s.snr, type: s.type, modulation: s.modulation })),
+          recentEvents: events.slice(0, 20),
+        };
+        const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `spectrum-hive-report-${Date.now()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        pushEvent({ severity: 'ok', msg: 'Incident/situation report exported as JSON snapshot.', source: 'OPERATOR' });
+      };
+
+      const applyMode = (nextMode) => {
+        setMode(nextMode);
+        if (nextMode === 'Congested EW') {
+          setMetrics(m => ({ ...m, channelEff: 91.8, jammingStatus: 'Ready' }));
+          setAlertLevel('ELEVATED');
+          pushEvent({ severity: 'warn', msg: 'Mode set to Congested EW: dense emitter environment expected. Jamming mitigation on standby.', source: 'OPERATOR' });
+        } else if (nextMode === 'Smart City IoT') {
+          setMetrics(m => ({ ...m, channelEff: 97.4, jammingStatus: 'Ready' }));
+          if (alertLevel === 'HIGH') setAlertLevel('ELEVATED');
+          pushEvent({ severity: 'info', msg: 'Mode set to Smart City IoT: prioritizing ISM/LoRa/Wi-Fi classification and coexistence.', source: 'OPERATOR' });
+        } else {
+          setMetrics(m => ({ ...m, channelEff: 96.2, jammingStatus: 'Ready' }));
+          pushEvent({ severity: 'info', msg: 'Mode set to Tactical Defense: full-spectrum threat monitoring prioritized.', source: 'OPERATOR' });
         }
       };
 
       const selectedSignal = signals.find(s => s.id === selectedSignalId) || signals[0];
       const selectedTarget = targets.find(t => t.id === selectedTargetId) || targets[0];
+      const filteredEvents = events.filter(ev => eventFilter === 'ALL' ? true : ev.severity === eventFilter);
+      const threatCount = targets.filter(t => t.type === 'hostile').length;
 
       const alertStyles = {
         'NORMAL':   { text: 'text-emeraldok', bg: 'bg-[#0D201A]', border: 'border-[#1F5A42]', dot: 'bg-emeraldok' },
@@ -1070,6 +1143,12 @@
                   </>
                 )}
               </button>
+              <button onClick={resetScenario} className="btn-press px-3 py-2 rounded border border-line bg-[#121821] text-[10px] font-mono text-[#C5D0DE] hover:border-[#3A4A5F] hover:text-white transition-colors" title="Reset the scenario to baseline">
+                Reset
+              </button>
+              <button onClick={exportReport} className="btn-press px-3 py-2 rounded border border-[#2A5A45] bg-[#0E211A] text-[10px] font-mono text-emeraldok hover:bg-[#143026] transition-colors" title="Export a JSON situation report">
+                Export Report
+              </button>
             </div>
 
             {/* Right: Status */}
@@ -1083,7 +1162,7 @@
                 <span className="text-[9px] tracking-wider text-muted uppercase">Mode</span>
                 <select
                   value={mode}
-                  onChange={(e) => { setMode(e.target.value); pushEvent({severity:'info', msg:`Operational mode switched to ${e.target.value}.`, source:'OPERATOR'}); }}
+                  onChange={(e) => { applyMode(e.target.value); }}
                   className="bg-[#121821] border border-line text-[#D7DEE8] text-[11px] font-mono rounded px-2 py-1.5 outline-none focus:border-[#2A6B7A] cursor-pointer"
                 >
                   <option>Tactical Defense</option>
@@ -1096,8 +1175,41 @@
                 <span className="text-[9px] tracking-wider text-muted uppercase">Alert</span>
                 <span className={`text-[11px] font-mono font-semibold ${alertStyle.text}`}>{alertLevel}</span>
               </div>
+              <button onClick={() => { setPaused(p => { const next = !p; setLastAction(next ? 'Live updates paused by operator.' : 'Live updates resumed.'); return next; }); }}
+                className={`btn-press px-3 py-1.5 rounded border text-[10px] font-mono transition-colors ${paused ? 'border-[#6A4F1A] bg-[#211A0B] text-amberwarn' : 'border-line bg-[#121821] text-[#C5D0DE] hover:border-[#3A4A5F]'}`}
+                title="Pause/resume live metric drift">
+                {paused ? 'Resume' : 'Pause'}
+              </button>
             </div>
           </header>
+
+          {/* KPI STRIP */}
+          <section className="px-3 pt-3 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Tracked Contacts</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-[#EAF2FB]">{targets.length}</span><span className="text-[9px] font-mono text-muted">airspace</span></div>
+            </div>
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Hostile / Unconfirmed</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-crimsonthreat">{threatCount}</span><span className="text-[9px] font-mono text-amberwarn">{targets.filter(t=>t.type==='unknown').length} unknown</span></div>
+            </div>
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Signals Detected</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-cyanrf">{signals.length}</span><span className="text-[9px] font-mono text-muted">0–6 GHz</span></div>
+            </div>
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Fused Confidence</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-emeraldok">{fusionConfidence.fused.toFixed(1)}%</span><span className="text-[9px] font-mono text-muted">late fusion</span></div>
+            </div>
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Channel Efficiency</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-cyanrf">{metrics.channelEff.toFixed(1)}%</span><span className="text-[9px] font-mono text-muted">allocator</span></div>
+            </div>
+            <div className="bg-panel border border-line rounded p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-muted">Simulation Runs</div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-[#EAF2FB]">{simCount}</span><span className={`text-[9px] font-mono ${paused ? 'text-amberwarn' : 'text-emeraldok'}`}>{paused ? 'PAUSED' : 'LIVE'}</span></div>
+            </div>
+          </section>
 
           {/* MAIN GRID */}
           <main className="flex-1 p-3 grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
@@ -1277,16 +1389,26 @@
               <Panel
                 title="Active Threat / Anomaly Feed"
                 icon={<AlertTriangleIcon size={14} />}
-                right={<span className="text-muted">{events.length} EVENTS</span>}
+                right={<span className="text-muted">{filteredEvents.length}/{events.length}</span>}
                 className=""
                 bodyClassName="flex flex-col p-0"
               >
-                <div className="px-3 py-2 border-b border-line bg-[#0D131A] flex items-center justify-between text-[9px] font-mono text-muted">
-                  <span>LIVE EVENT STREAM</span>
-                  <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emeraldok pulse-dot"></span>INGESTING</span>
+                <div className="px-3 py-2 border-b border-line bg-[#0D131A] flex items-center justify-between gap-2 flex-wrap text-[9px] font-mono text-muted">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>LIVE EVENT STREAM</span>
+                    <div className="flex items-center gap-1">
+                      {['ALL','threat','warn','info','ok'].map(f => (
+                        <button key={f} onClick={() => setEventFilter(f)}
+                          className={`px-1.5 py-0.5 rounded border transition-colors ${eventFilter === f ? 'border-[#2A6B7A] text-cyanrf bg-[#0B1E24]' : 'border-line text-muted hover:text-[#D7DEE8]'}`}>
+                          {f.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="flex items-center gap-1"><span className={`w-1.5 h-1.5 rounded-full ${paused ? 'bg-amberwarn' : 'bg-emeraldok pulse-dot'}`}></span>{paused ? 'PAUSED' : 'INGESTING'}</span>
                 </div>
                 <div className="max-h-[320px] xl:max-h-[420px] overflow-y-auto p-2 space-y-2">
-                  {events.map(ev => {
+                  {filteredEvents.map(ev => {
                     const s = SEVERITY_STYLES[ev.severity] || SEVERITY_STYLES.info;
                     return (
                       <div key={ev.id} className={`p-2 rounded border ${s.border} ${s.bg} fade-in`}>
@@ -1382,9 +1504,14 @@
                     <span>Reallocate CH</span>
                   </button>
                 </div>
-                <div className="pt-2 border-t border-line flex items-center justify-between text-[9px] font-mono text-muted">
-                  <span>AUTH: OPERATOR-01</span>
-                  <span>RULES OF ENGAGEMENT: MONITOR</span>
+                <div className="pt-2 border-t border-line space-y-1.5">
+                  <div className="flex items-center justify-between text-[9px] font-mono text-muted">
+                    <span>AUTH: OPERATOR-01</span>
+                    <span>RULES OF ENGAGEMENT: MONITOR</span>
+                  </div>
+                  <div className="text-[9px] text-[#9AA8BA] leading-relaxed">
+                    <span className="text-muted font-mono">LAST ACTION: </span>{lastAction}
+                  </div>
                 </div>
               </Panel>
             </div>
