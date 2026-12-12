@@ -856,6 +856,7 @@
       const [eventFilter, setEventFilter] = useState('ALL');
       const [paused, setPaused] = useState(false);
       const [lastAction, setLastAction] = useState('System initialized. Monitoring spectrum.');
+      const [backendStatus, setBackendStatus] = useState('checking'); // checking | online | offline
 
       // Refs for animation
       const scanStartRef = useRef(null);
@@ -863,6 +864,54 @@
       const pausedRef = useRef(false);
 
       useEffect(() => { pausedRef.current = paused; }, [paused]);
+
+      // Backend integration (optional). Falls back to local simulation if unavailable.
+      const api = async (path, options = {}) => {
+        const res = await fetch(path, {
+          headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+          ...options,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.error || `Request failed (${res.status})`);
+        }
+        return data;
+      };
+
+      const applyServerState = (state) => {
+        if (!state) return;
+        if (state.mode) setMode(state.mode);
+        if (state.alertLevel) setAlertLevel(state.alertLevel);
+        if (state.metrics) setMetrics(prev => ({ ...prev, ...state.metrics }));
+        if (state.fusion) setFusion(prev => ({ ...prev, ...state.fusion }));
+        if (state.fusionConfidence) setFusionConfidence(prev => ({ ...prev, ...state.fusionConfidence }));
+        if (Array.isArray(state.signals)) setSignals(state.signals);
+        if (Array.isArray(state.targets)) setTargets(state.targets);
+        if (Array.isArray(state.events)) setEvents(state.events.slice(0, 60));
+        if (typeof state.simCount === 'number') setSimCount(state.simCount);
+        if (typeof state.lastAction === 'string') setLastAction(state.lastAction);
+      };
+
+      const refreshBackendState = async () => {
+        const data = await api('/api/state');
+        applyServerState(data.state);
+      };
+
+      useEffect(() => {
+        let cancelled = false;
+        (async () => {
+          try {
+            await api('/api/health');
+            if (cancelled) return;
+            setBackendStatus('online');
+            await refreshBackendState();
+            if (!cancelled) setLastAction('Connected to backend API. State synced.');
+          } catch (e) {
+            if (!cancelled) setBackendStatus('offline');
+          }
+        })();
+        return () => { cancelled = true; };
+      }, []);
 
       // UTC clock
       useEffect(() => {
@@ -926,10 +975,9 @@
         pushEvent({ severity: 'info', msg: `${name} sensor layer ${!fusion[key] ? 'ENABLED' : 'DISABLED'} by operator. Fusion weights recalculated.`, source: 'ORCHESTRATOR' });
       };
 
-      const runSimulation = () => {
+      const runSimulation = async () => {
         if (scanActive) return;
         setScanActive(true);
-        setSimCount(c => c + 1);
         scanStartRef.current = performance.now();
 
         // Animate scan pulse across spectrum (ref-driven to avoid re-rendering the canvas loop)
@@ -946,6 +994,26 @@
         };
         requestAnimationFrame(animateScan);
 
+        if (backendStatus === 'online') {
+          try {
+            // Step through backend scenario for visible progression in the UI.
+            const steps = ['scan', 'rf', 'classify', 'acoustic', 'video', 'confirm'];
+            for (let i = 0; i < steps.length; i++) {
+              const data = await api('/api/simulate/step', { method: 'POST', body: JSON.stringify({ step: steps[i] }) });
+              applyServerState(data.state);
+              if (steps[i] === 'rf') setSelectedSignalId('threat-sim');
+              if (steps[i] === 'video' || steps[i] === 'confirm') setSelectedTargetId('T-04');
+              if (i < steps.length - 1) await new Promise(r => setTimeout(r, 650));
+            }
+            setScanActive(false);
+            return;
+          } catch (e) {
+            pushEvent({ severity: 'warn', msg: `Backend simulation failed (${e.message}). Falling back to local simulation.`, source: 'SYSTEM' });
+            setBackendStatus('offline');
+          }
+        }
+
+        setSimCount(c => c + 1);
         pushEvent({ severity: 'info', msg: 'Live scan simulation initiated. Sweeping 0–6 GHz, correlating tri-modal sensors...', source: 'ORCHESTRATOR' });
 
         // Timed sequence of events
@@ -996,9 +1064,19 @@
         simTimeoutsRef.current.push(t1, t2, t3, t4, t5);
       };
 
-      const handleTargetAction = (action) => {
+      const handleTargetAction = async (action) => {
         const t = targets.find(x => x.id === selectedTargetId);
         if (!t) return;
+        if (backendStatus === 'online') {
+          try {
+            const data = await api('/api/action', { method: 'POST', body: JSON.stringify({ action, targetId: t.id }) });
+            applyServerState(data.state);
+            return;
+          } catch (e) {
+            pushEvent({ severity: 'warn', msg: `Backend action failed (${e.message}). Falling back to local action.`, source: 'SYSTEM' });
+            setBackendStatus('offline');
+          }
+        }
         if (action === 'track') {
           pushEvent({ severity: 'info', msg: `Track lock engaged on ${t.id} (${t.label}). EO gimbal and RF bearing tracker slaved to target.`, source: 'OPERATOR' });
         } else if (action === 'evidence') {
@@ -1014,7 +1092,23 @@
         }
       };
 
-      const resetScenario = () => {
+      const resetScenario = async () => {
+        if (backendStatus === 'online') {
+          try {
+            const data = await api('/api/reset', { method: 'POST', body: JSON.stringify({}) });
+            simTimeoutsRef.current.forEach(clearTimeout);
+            simTimeoutsRef.current = [];
+            scanPulseRef.current = 0;
+            setScanActive(false);
+            setEventFilter('ALL');
+            applyServerState(data.state);
+            setLastAction('Scenario reset via backend API.');
+            return;
+          } catch (e) {
+            pushEvent({ severity: 'warn', msg: `Backend reset failed (${e.message}). Falling back to local reset.`, source: 'SYSTEM' });
+            setBackendStatus('offline');
+          }
+        }
         simTimeoutsRef.current.forEach(clearTimeout);
         simTimeoutsRef.current = [];
         scanPulseRef.current = 0;
@@ -1034,7 +1128,7 @@
         setLastAction('Scenario reset to baseline.');
       };
 
-      const exportReport = () => {
+      const exportReport = async () => {
         const report = {
           generatedAt: new Date().toISOString(),
           system: 'Spectrum Hive C2 Demo',
@@ -1048,6 +1142,14 @@
           signals: signals.map(s => ({ id: s.id, protocol: s.protocol, freqGHz: s.freq, bandwidthGHz: s.bw, powerDbm: s.power, snrDb: s.snr, type: s.type, modulation: s.modulation })),
           recentEvents: events.slice(0, 20),
         };
+        if (backendStatus === 'online') {
+          try {
+            const data = await api('/api/export', { method: 'POST', body: JSON.stringify({ name: 'ui-export' }) });
+            pushEvent({ severity: 'ok', msg: `Server-side report saved: ${data.path}`, source: 'OPERATOR' });
+          } catch (e) {
+            pushEvent({ severity: 'warn', msg: `Server-side export failed (${e.message}). Downloading local copy instead.`, source: 'SYSTEM' });
+          }
+        }
         const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1057,10 +1159,20 @@
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        pushEvent({ severity: 'ok', msg: 'Incident/situation report exported as JSON snapshot.', source: 'OPERATOR' });
+        if (backendStatus !== 'online') pushEvent({ severity: 'ok', msg: 'Incident/situation report exported as JSON snapshot.', source: 'OPERATOR' });
       };
 
-      const applyMode = (nextMode) => {
+      const applyMode = async (nextMode) => {
+        if (backendStatus === 'online') {
+          try {
+            const data = await api('/api/mode', { method: 'POST', body: JSON.stringify({ mode: nextMode }) });
+            applyServerState(data.state);
+            return;
+          } catch (e) {
+            pushEvent({ severity: 'warn', msg: `Backend mode change failed (${e.message}). Falling back locally.`, source: 'SYSTEM' });
+            setBackendStatus('offline');
+          }
+        }
         setMode(nextMode);
         if (nextMode === 'Congested EW') {
           setMetrics(m => ({ ...m, channelEff: 91.8, jammingStatus: 'Ready' }));
@@ -1110,6 +1222,12 @@
               <div className="hidden lg:flex items-center gap-2 pl-4 border-l border-line">
                 <span className="w-2 h-2 rounded-full bg-emeraldok pulse-dot"></span>
                 <span className="text-[10px] font-mono tracking-wider text-emeraldok">AI ORCHESTRATOR: ACTIVE</span>
+              </div>
+              <div className="hidden md:flex items-center gap-2 pl-3 border-l border-line">
+                <span className={`w-2 h-2 rounded-full ${backendStatus === 'online' ? 'bg-emeraldok' : backendStatus === 'checking' ? 'bg-amberwarn' : 'bg-[#6B7280]'}`}></span>
+                <span className={`text-[10px] font-mono tracking-wider ${backendStatus === 'online' ? 'text-emeraldok' : backendStatus === 'checking' ? 'text-amberwarn' : 'text-muted'}`}>
+                  BACKEND: {backendStatus.toUpperCase()}
+                </span>
               </div>
             </div>
 
