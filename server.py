@@ -130,6 +130,41 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
         if path == "/api/targets":
             return self._send_json({"ok": True, "targets": self.simulator.get_state()["targets"]})
 
+        if path == "/api/stream":
+            # Server-Sent Events (SSE): push state updates when version changes.
+            self._status_code = 200
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+            last_version = None
+            try:
+                # Initial snapshot
+                state = self.simulator.get_state()
+                last_version = state.get("version")
+                payload = json.dumps({"type": "state", "state": state}, ensure_ascii=False, separators=(",", ":"))
+                self.wfile.write(f"event: state\ndata: {payload}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    time.sleep(1.0)
+                    state = self.simulator.get_state()
+                    v = state.get("version")
+                    if v != last_version:
+                        last_version = v
+                        payload = json.dumps({"type": "state", "state": state}, ensure_ascii=False, separators=(",", ":"))
+                        self.wfile.write(f"event: state\ndata: {payload}\n\n".encode("utf-8"))
+                    else:
+                        # keepalive comment to prevent idle disconnects
+                        self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception:
+                return
+
         if path == "/api/report/latest":
             report = self.store.latest_report()
             if not report:

@@ -861,6 +861,8 @@
       const [stateVersion, setStateVersion] = useState(null);
       const [scenarios, setScenarios] = useState([]);
       const [activeScenarioId, setActiveScenarioId] = useState('tactical-defense');
+      const [watchlist, setWatchlist] = useState({});
+      const streamRef = useRef(null);
 
       // Refs for animation
       const scanStartRef = useRef(null);
@@ -906,6 +908,17 @@
         applyServerState(data.state);
       };
 
+      const toggleWatch = (signalId) => {
+        setWatchlist(prev => {
+          const next = { ...prev, [signalId]: !prev[signalId] };
+          const sig = signals.find(s => s.id === signalId);
+          if (sig) {
+            pushEvent({ severity: next[signalId] ? 'info' : 'ok', msg: `${next[signalId] ? 'Added to watchlist' : 'Removed from watchlist'}: ${sig.protocol} (${formatFreq(sig.freq)}).`, source: 'OPERATOR' });
+          }
+          return next;
+        });
+      };
+
       const loadScenario = async (id) => {
         if (!id) return;
         if (backendStatus !== 'online') {
@@ -935,12 +948,39 @@
               setScenarios(Array.isArray(scenariosRes.value.scenarios) ? scenariosRes.value.scenarios : []);
               if (scenariosRes.value.activeScenario) setActiveScenarioId(scenariosRes.value.activeScenario);
             }
-            if (!cancelled) setLastAction('Connected to backend API. State synced.');
+            if (!cancelled) {
+              setLastAction('Connected to backend API. State synced.');
+              // Live state stream (SSE) for real-time updates.
+              try {
+                if (streamRef.current) streamRef.current.close();
+                const es = new EventSource('/api/stream');
+                streamRef.current = es;
+                es.addEventListener('state', (ev) => {
+                  try {
+                    const msg = JSON.parse(ev.data);
+                    if (msg && msg.state) applyServerState(msg.state);
+                  } catch (_) { /* ignore malformed event */ }
+                });
+                es.onerror = () => {
+                  // Keep UI usable; fallback/local actions still work.
+                  // Browser will auto-retry; we only mark status if fully closed.
+                  if (es.readyState === 2) {
+                    setBackendStatus('offline');
+                  }
+                };
+              } catch (_) { /* SSE unsupported/unavailable */ }
+            }
           } catch (e) {
             if (!cancelled) setBackendStatus('offline');
           }
         })();
-        return () => { cancelled = true; };
+        return () => {
+          cancelled = true;
+          if (streamRef.current) {
+            streamRef.current.close();
+            streamRef.current = null;
+          }
+        };
       }, []);
 
       // UTC clock
@@ -1028,15 +1068,16 @@
 
         if (backendStatus === 'online') {
           try {
-            // Step through backend scenario for visible progression in the UI.
-            const steps = ['scan', 'rf', 'classify', 'acoustic', 'video', 'confirm'];
-            for (let i = 0; i < steps.length; i++) {
-              const data = await api('/api/simulate/step', { method: 'POST', body: JSON.stringify({ step: steps[i] }) });
-              applyServerState(data.state);
-              if (steps[i] === 'rf') setSelectedSignalId('threat-sim');
-              if (steps[i] === 'video' || steps[i] === 'confirm') setSelectedTargetId('T-04');
-              if (i < steps.length - 1) await new Promise(r => setTimeout(r, 650));
-            }
+            // Prefer one backend call (faster), but keep visible UI progression locally.
+            pushEvent({ severity: 'info', msg: 'Live scan simulation initiated (backend). Sweeping 0–6 GHz, correlating tri-modal sensors...', source: 'ORCHESTRATOR' });
+            const dataPromise = api('/api/simulate', { method: 'POST', body: JSON.stringify({}) });
+            const tA = setTimeout(() => { setSelectedSignalId('threat-sim'); }, 900);
+            const tB = setTimeout(() => { setSelectedTargetId('T-04'); }, 3200);
+            simTimeoutsRef.current.push(tA, tB);
+            const data = await dataPromise;
+            // Small delay so scan animation feels intentional
+            await new Promise(r => setTimeout(r, 600));
+            applyServerState(data.state);
             setScanActive(false);
             return;
           } catch (e) {
@@ -1497,6 +1538,55 @@
                   </div>
                 </div>
 
+                {/* Signal Watchlist / Table */}
+                <div className="px-3 pb-2">
+                  <div className="border border-line rounded bg-[#0C1219] overflow-hidden">
+                    <div className="px-3 py-2 border-b border-line flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <ActivityIcon size={13} className="text-cyanrf" />
+                        <span className="text-[10px] font-semibold tracking-[0.12em] uppercase text-[#C9D5E3]">Detected Signals</span>
+                        <span className="text-[9px] font-mono text-muted">click row to inspect</span>
+                      </div>
+                      <span className="text-[9px] font-mono text-muted">{signals.filter(s=>watchlist[s.id]).length} watched</span>
+                    </div>
+                    <div className="max-h-[170px] overflow-auto">
+                      <table className="w-full text-[10px] font-mono">
+                        <thead className="sticky top-0 bg-[#0F141B] text-muted">
+                          <tr className="border-b border-line">
+                            <th className="text-left font-medium px-2 py-1.5">Signal</th>
+                            <th className="text-left font-medium px-2 py-1.5">Freq</th>
+                            <th className="text-left font-medium px-2 py-1.5">Pwr</th>
+                            <th className="text-left font-medium px-2 py-1.5">SNR</th>
+                            <th className="text-left font-medium px-2 py-1.5">Type</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {signals.slice().sort((a,b)=>b.power-a.power).map(sig => {
+                            const selected = sig.id === selectedSignalId;
+                            const watched = !!watchlist[sig.id];
+                            return (
+                              <tr key={sig.id} onClick={() => setSelectedSignalId(sig.id)}
+                                className={`border-b border-[#141B24] cursor-pointer ${selected ? 'bg-[#10232B]' : 'hover:bg-[#101821]'}`}>
+                                <td className="px-2 py-1.5 text-[#D7DEE8] min-w-[180px]">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${sig.type==='threat' ? 'bg-crimsonthreat' : 'bg-cyanrf'}`}></span>
+                                    <span className="truncate">{sig.protocol}</span>
+                                    {watched && <span className="text-[8px] px-1 rounded border border-[#1F7A90] text-cyanrf">WATCH</span>}
+                                  </div>
+                                </td>
+                                <td className="px-2 py-1.5 text-[#BFD0E2] whitespace-nowrap">{formatFreq(sig.freq)}</td>
+                                <td className="px-2 py-1.5 text-[#BFD0E2] whitespace-nowrap">{sig.power} dBm</td>
+                                <td className="px-2 py-1.5 text-[#BFD0E2] whitespace-nowrap">{sig.snr}</td>
+                                <td className={`px-2 py-1.5 whitespace-nowrap ${sig.type==='threat' ? 'text-crimsonthreat' : 'text-emeraldok'}`}>{sig.type}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Signal Inspector */}
                 <div className="px-3 pb-3">
                   <div className="border border-line rounded bg-[#0C1219]">
@@ -1537,9 +1627,9 @@
                         <div className="text-[9px] text-muted uppercase tracking-wider mb-1">Modulation (AI)</div>
                         <div className="text-[12px] font-mono text-[#D7DEE8]">{selectedSignal?.modulation}</div>
                         <div className="mt-2 flex gap-1 flex-wrap">
-                          <button onClick={() => { pushEvent({severity:'info', msg:`Signal ${formatFreq(selectedSignal.freq)} pinned to watchlist. Continuous monitoring enabled.`, source:'OPERATOR'}); }}
-                            className="btn-press px-2 py-1 rounded border border-line bg-[#121821] text-[9px] font-mono text-[#B8C7DA] hover:border-[#3A4A5F] hover:text-white">
-                            Watch
+                          <button onClick={() => toggleWatch(selectedSignal.id)}
+                            className={`btn-press px-2 py-1 rounded border text-[9px] font-mono transition-colors ${watchlist[selectedSignal.id] ? 'border-[#1F7A90] bg-[#0D2A33] text-cyanrf' : 'border-line bg-[#121821] text-[#B8C7DA] hover:border-[#3A4A5F] hover:text-white'}`}>
+                            {watchlist[selectedSignal.id] ? 'Watching' : 'Watch'}
                           </button>
                           <button onClick={() => { pushEvent({severity:'ok', msg:`IQ capture saved for ${selectedSignal.protocol} at ${formatFreq(selectedSignal.freq)}.`, source:'OPERATOR'}); }}
                             className="btn-press px-2 py-1 rounded border border-line bg-[#121821] text-[9px] font-mono text-[#B8C7DA] hover:border-[#3A4A5F] hover:text-white">
