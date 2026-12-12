@@ -1,0 +1,34 @@
+{
+  "name": "Spectrum Hive Baseline Scenario",
+  "mode": "Tactical Defense",
+  "alertLevel": "ELEVATED",
+  "metrics": {
+    "channelEff": 96.2,
+    "falseAlarmSuppression": 98.4,
+    "jammingStatus": "Ready",
+    "jammingActive": false,
+    "reallocated": 0
+  },
+  "fusion": { "rf": true, "acoustic": true, "video": true },
+  "fusionConfidence": { "rf": 94, "acoustic": 81, "video": 68, "fused": 96.0 },
+  "signals": [
+    { "id": "s1", "freq": 0.868, "bw": 0.03, "power": -62, "protocol": "LoRaWAN Uplink", "snr": 28.4, "type": "nominal", "modulation": "CSS / SF9", "note": "Class-A uplink burst, periodic telemetry pattern." },
+    { "id": "s2", "freq": 1.842, "bw": 0.05, "power": -71, "protocol": "GSM Control Channel", "snr": 19.2, "type": "nominal", "modulation": "GMSK", "note": "Carrier control channel; stable occupancy." },
+    { "id": "s3", "freq": 2.442, "bw": 0.08, "power": -54, "protocol": "Wi-Fi 802.11n (CH 7)", "snr": 34.8, "type": "nominal", "modulation": "OFDM 64-QAM", "note": "High-throughput packet bursts; known access point." },
+    { "id": "s4", "freq": 3.52, "bw": 0.12, "power": -67, "protocol": "5G NR n78", "snr": 22.1, "type": "nominal", "modulation": "OFDM / QPSK", "note": "Scheduled downlink allocation; compliant emitter." },
+    { "id": "s5", "freq": 5.24, "bw": 0.07, "power": -76, "protocol": "Wi-Fi 802.11ac", "snr": 14.6, "type": "nominal", "modulation": "OFDM 256-QAM", "note": "Low-duty indoor AP leakage; below watch threshold." }
+  ],
+  "targets": [
+    { "id": "T-01", "label": "UNKNOWN UAS", "angle": 52, "radius": 0.42, "type": "hostile", "alt": "142 m", "vel": "18.4 m/s", "bearing": "052°", "conf": 0.91 },
+    { "id": "T-02", "label": "COMMERCIAL DRONE", "angle": 210, "radius": 0.68, "type": "friendly", "alt": "86 m", "vel": "6.2 m/s", "bearing": "210°", "conf": 0.88 },
+    { "id": "T-03", "label": "TRACKED CONTACT", "angle": 305, "radius": 0.30, "type": "unknown", "alt": "61 m", "vel": "3.1 m/s", "bearing": "305°", "conf": 0.54 }
+  ],
+  "events": [
+    { "id": "e1", "ts": "2026-12-12T09:00:00Z", "severity": "info", "msg": "Spectrum baseline calibrated (0–6 GHz). Noise floor: -108 dBm avg.", "source": "ORCHESTRATOR" },
+    { "id": "e2", "ts": "2026-12-12T09:00:24Z", "severity": "ok", "msg": "AI model ensemble loaded: RF classifier v3.4, Acoustic CNN v2.1, EO tracker v1.9.", "source": "AI CORE" },
+    { "id": "e3", "ts": "2026-12-12T09:01:07Z", "severity": "info", "msg": "LoRaWAN uplink detected at 868.1 MHz (SNR 28.4 dB). Classified as authorized IoT.", "source": "RF SENSOR" },
+    { "id": "e4", "ts": "2026-12-12T09:01:38Z", "severity": "warn", "msg": "Interference burst observed on 2.4 GHz ISM band. Duration 1.2s. Monitoring.", "source": "RF SENSOR" },
+    { "id": "e5", "ts": "2026-12-12T09:02:01Z", "severity": "ok", "msg": "Adaptive channel allocation optimized. Efficiency: 96.2%. No congestion.", "source": "ORCHESTRATOR" },
+    { "id": "e6", "ts": "2026-12-12T09:02:13Z", "severity": "info", "msg": "Acoustic array synced. Background noise profile nominal (42 dBA).", "source": "ACOUSTIC" }
+  ]
+}

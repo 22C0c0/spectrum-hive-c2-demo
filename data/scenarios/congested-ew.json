@@ -1,0 +1,27 @@
+{
+  "name": "Congested EW Environment",
+  "description": "Dense RF activity with jamming pressure and reduced channel efficiency.",
+  "mode": "Congested EW",
+  "alertLevel": "ELEVATED",
+  "metrics": { "channelEff": 91.4, "falseAlarmSuppression": 97.9, "jammingStatus": "Ready", "jammingActive": false, "reallocated": 2 },
+  "fusion": { "rf": true, "acoustic": true, "video": true },
+  "fusionConfidence": { "rf": 90, "acoustic": 78, "video": 62, "fused": 90.5 },
+  "signals": [
+    { "id": "s1", "freq": 0.868, "bw": 0.03, "power": -60, "protocol": "LoRaWAN Uplink", "snr": 27.1, "type": "nominal", "modulation": "CSS / SF9", "note": "Legitimate IoT uplink." },
+    { "id": "s2", "freq": 1.842, "bw": 0.05, "power": -68, "protocol": "GSM Control Channel", "snr": 20.0, "type": "nominal", "modulation": "GMSK", "note": "Cellular control traffic." },
+    { "id": "s3", "freq": 2.437, "bw": 0.08, "power": -49, "protocol": "Wi-Fi 802.11n (CH 6)", "snr": 35.2, "type": "nominal", "modulation": "OFDM 64-QAM", "note": "Busy access point." },
+    { "id": "s4", "freq": 2.462, "bw": 0.09, "power": -46, "protocol": "Wideband Interference Burst", "snr": 18.8, "type": "threat", "modulation": "Noise-like / swept", "note": "Intermittent jammer-like burst overlapping ISM band." },
+    { "id": "s5", "freq": 3.52, "bw": 0.12, "power": -66, "protocol": "5G NR n78", "snr": 22.5, "type": "nominal", "modulation": "OFDM / QPSK", "note": "Scheduled downlink allocation." },
+    { "id": "s6", "freq": 5.8, "bw": 0.08, "power": -72, "protocol": "Wi-Fi 802.11ac", "snr": 16.4, "type": "nominal", "modulation": "OFDM", "note": "Backhaul link." }
+  ],
+  "targets": [
+    { "id": "T-01", "label": "UNKNOWN UAS", "angle": 52, "radius": 0.42, "type": "hostile", "alt": "142 m", "vel": "18.4 m/s", "bearing": "052°", "conf": 0.91 },
+    { "id": "T-02", "label": "COMMERCIAL DRONE", "angle": 210, "radius": 0.68, "type": "friendly", "alt": "86 m", "vel": "6.2 m/s", "bearing": "210°", "conf": 0.88 },
+    { "id": "T-05", "label": "EW EMITTER (SUSPECT)", "angle": 130, "radius": 0.58, "type": "unknown", "alt": "0 m", "vel": "0.0 m/s", "bearing": "130°", "conf": 0.73 }
+  ],
+  "events": [
+    { "id": "e1", "ts": "2026-12-12T09:00:00Z", "severity": "warn", "msg": "Congested spectrum profile loaded. Elevated interference probability on 2.4 GHz.", "source": "SYSTEM" },
+    { "id": "e2", "ts": "2026-12-12T09:00:20Z", "severity": "info", "msg": "RF classifier monitoring wideband bursts and FHSS patterns.", "source": "AI CORE" },
+    { "id": "e3", "ts": "2026-12-12T09:00:40Z", "severity": "warn", "msg": "Interference burst observed near 2.462 GHz. Mitigation policy armed.", "source": "RF SENSOR" }
+  ]
+}

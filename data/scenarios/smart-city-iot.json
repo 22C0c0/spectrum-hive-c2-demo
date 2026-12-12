@@ -1,0 +1,25 @@
+{
+  "name": "Smart City IoT Monitoring",
+  "description": "High-density authorized IoT traffic with low-threat baseline monitoring.",
+  "mode": "Smart City IoT",
+  "alertLevel": "NORMAL",
+  "metrics": { "channelEff": 97.6, "falseAlarmSuppression": 99.1, "jammingStatus": "Ready", "jammingActive": false, "reallocated": 0 },
+  "fusion": { "rf": true, "acoustic": false, "video": true },
+  "fusionConfidence": { "rf": 96, "acoustic": 40, "video": 72, "fused": 92.0 },
+  "signals": [
+    { "id": "s1", "freq": 0.433, "bw": 0.02, "power": -69, "protocol": "ISM Sensor Telemetry", "snr": 21.3, "type": "nominal", "modulation": "FSK", "note": "Utility sensor packet stream." },
+    { "id": "s2", "freq": 0.868, "bw": 0.03, "power": -61, "protocol": "LoRaWAN Uplink", "snr": 29.5, "type": "nominal", "modulation": "CSS / SF10", "note": "Smart metering uplink." },
+    { "id": "s3", "freq": 1.8, "bw": 0.04, "power": -73, "protocol": "GSM 1800", "snr": 17.8, "type": "nominal", "modulation": "GMSK", "note": "Cellular traffic." },
+    { "id": "s4", "freq": 2.44, "bw": 0.08, "power": -56, "protocol": "Wi-Fi 802.11n", "snr": 31.2, "type": "nominal", "modulation": "OFDM", "note": "Municipal AP." },
+    { "id": "s5", "freq": 3.55, "bw": 0.10, "power": -70, "protocol": "5G NR n78", "snr": 20.4, "type": "nominal", "modulation": "OFDM / QPSK", "note": "Private 5G campus network." }
+  ],
+  "targets": [
+    { "id": "T-02", "label": "COMMERCIAL DRONE", "angle": 210, "radius": 0.68, "type": "friendly", "alt": "86 m", "vel": "6.2 m/s", "bearing": "210°", "conf": 0.88 },
+    { "id": "T-06", "label": "INSPECTION UAV", "angle": 150, "radius": 0.52, "type": "friendly", "alt": "75 m", "vel": "4.8 m/s", "bearing": "150°", "conf": 0.93 }
+  ],
+  "events": [
+    { "id": "e1", "ts": "2026-12-12T09:00:00Z", "severity": "ok", "msg": "Smart City IoT profile loaded. Authorized emitters prioritized.", "source": "SYSTEM" },
+    { "id": "e2", "ts": "2026-12-12T09:00:18Z", "severity": "info", "msg": "LoRaWAN and ISM telemetry baselines stable.", "source": "RF SENSOR" },
+    { "id": "e3", "ts": "2026-12-12T09:00:35Z", "severity": "ok", "msg": "No unauthorized RF signatures detected in protected sectors.", "source": "AI CORE" }
+  ]
+}

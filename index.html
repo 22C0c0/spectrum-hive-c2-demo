@@ -859,6 +859,8 @@
       const [backendStatus, setBackendStatus] = useState('checking'); // checking | online | offline
       const [apiLatencyMs, setApiLatencyMs] = useState(null);
       const [stateVersion, setStateVersion] = useState(null);
+      const [scenarios, setScenarios] = useState([]);
+      const [activeScenarioId, setActiveScenarioId] = useState('tactical-defense');
 
       // Refs for animation
       const scanStartRef = useRef(null);
@@ -896,11 +898,28 @@
         if (typeof state.simCount === 'number') setSimCount(state.simCount);
         if (typeof state.lastAction === 'string') setLastAction(state.lastAction);
         if (typeof state.version === 'number') setStateVersion(state.version);
+        if (typeof state.scenarioId === 'string') setActiveScenarioId(state.scenarioId);
       };
 
       const refreshBackendState = async () => {
         const data = await api('/api/state');
         applyServerState(data.state);
+      };
+
+      const loadScenario = async (id) => {
+        if (!id) return;
+        if (backendStatus !== 'online') {
+          pushEvent({ severity: 'warn', msg: 'Scenario presets require backend connection. Start server.py to use them.', source: 'SYSTEM' });
+          return;
+        }
+        try {
+          const data = await api('/api/scenario/load', { method: 'POST', body: JSON.stringify({ id }) });
+          applyServerState(data.state);
+          setActiveScenarioId(data.activeScenario || id);
+          pushEvent({ severity: 'ok', msg: `Scenario loaded: ${data.state?.name || id}.`, source: 'SYSTEM' });
+        } catch (e) {
+          pushEvent({ severity: 'warn', msg: `Scenario load failed (${e.message}).`, source: 'SYSTEM' });
+        }
       };
 
       useEffect(() => {
@@ -910,7 +929,12 @@
             await api('/api/health');
             if (cancelled) return;
             setBackendStatus('online');
-            await refreshBackendState();
+            const [stateRes, scenariosRes] = await Promise.allSettled([api('/api/state'), api('/api/scenarios')]);
+            if (stateRes.status === 'fulfilled') applyServerState(stateRes.value.state);
+            if (scenariosRes.status === 'fulfilled') {
+              setScenarios(Array.isArray(scenariosRes.value.scenarios) ? scenariosRes.value.scenarios : []);
+              if (scenariosRes.value.activeScenario) setActiveScenarioId(scenariosRes.value.activeScenario);
+            }
             if (!cancelled) setLastAction('Connected to backend API. State synced.');
           } catch (e) {
             if (!cancelled) setBackendStatus('offline');
@@ -1287,6 +1311,21 @@
                 <ClockIcon size={13} className="text-muted" />
                 <span className="text-[11px] font-mono text-[#C9D5E3]">{utcTime}</span>
                 <span className="text-[9px] text-muted font-mono">UTC</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] tracking-wider text-muted uppercase">Scenario</span>
+                <select
+                  value={activeScenarioId}
+                  onChange={(e) => { loadScenario(e.target.value); }}
+                  className="bg-[#121821] border border-line text-[#D7DEE8] text-[11px] font-mono rounded px-2 py-1.5 outline-none focus:border-[#2A6B7A] cursor-pointer max-w-[220px]"
+                  title="Load a backend scenario preset"
+                >
+                  {(scenarios.length ? scenarios : [
+                    {id:'tactical-defense', name:'Tactical Defense (local)'},
+                    {id:'smart-city-iot', name:'Smart City IoT (local)'},
+                    {id:'congested-ew', name:'Congested EW (local)'}
+                  ]).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[9px] tracking-wider text-muted uppercase">Mode</span>

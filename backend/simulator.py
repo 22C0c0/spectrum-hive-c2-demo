@@ -19,23 +19,70 @@ def _uid(prefix: str = "evt") -> str:
 
 
 class SpectrumHiveSimulator:
-    def __init__(self, scenario: dict[str, Any]):
+    def __init__(self, scenario: dict[str, Any], scenarios: list[dict[str, Any]] | None = None, active_scenario_id: str = "tactical-defense"):
         self._scenario = copy.deepcopy(scenario)
+        self._scenarios: dict[str, dict[str, Any]] = {}
+        self._active_scenario_id = active_scenario_id
         self._state: dict[str, Any] = {}
         self._version = 0
         self._cached_state: dict[str, Any] | None = None
         self._cached_state_version = -1
         self._lock = threading.RLock()
+        if scenarios:
+            for item in scenarios:
+                sid = str(item.get("id") or "").strip()
+                if not sid:
+                    continue
+                self._scenarios[sid] = {
+                    "id": sid,
+                    "name": str(item.get("name") or sid),
+                    "description": str(item.get("description") or ""),
+                    "data": copy.deepcopy(item.get("data") or {}),
+                }
+        if not self._scenarios:
+            self._scenarios[self._active_scenario_id] = {
+                "id": self._active_scenario_id,
+                "name": scenario.get("name", "Default Scenario"),
+                "description": "Default scenario",
+                "data": copy.deepcopy(scenario),
+            }
         self.reset()
 
     @property
     def version(self) -> int:
         return self._version
 
+    @property
+    def active_scenario_id(self) -> str:
+        return self._active_scenario_id
+
+    def list_scenarios(self) -> list[dict[str, Any]]:
+        items = []
+        for sid, item in self._scenarios.items():
+            data = item.get("data", {})
+            items.append({
+                "id": sid,
+                "name": item.get("name", sid),
+                "description": item.get("description", ""),
+                "mode": data.get("mode"),
+                "signalCount": len(data.get("signals", [])),
+                "targetCount": len(data.get("targets", [])),
+            })
+        return sorted(items, key=lambda x: x["name"])
+
+    def load_scenario(self, scenario_id: str) -> dict[str, Any]:
+        with self._lock:
+            if scenario_id not in self._scenarios:
+                raise ValueError(f"Unknown scenario id: {scenario_id}")
+            self._active_scenario_id = scenario_id
+            self._scenario = copy.deepcopy(self._scenarios[scenario_id]["data"])
+        return self.reset()
+
     def _touch(self) -> None:
         self._version += 1
         self._state["updatedAt"] = utc_now_iso()
         self._state["version"] = self._version
+        self._state["scenarioId"] = self._active_scenario_id
         # invalidate cached snapshot
         self._cached_state = None
         self._cached_state_version = -1
@@ -58,6 +105,7 @@ class SpectrumHiveSimulator:
             "lastAction": "System initialized. Monitoring spectrum.",
             "updatedAt": utc_now_iso(),
             "version": self._version,
+            "scenarioId": self._active_scenario_id,
         }
             self._touch()
             self.push_event("ok", "Scenario reset. Baseline monitoring restored across 0–6 GHz.", "SYSTEM")

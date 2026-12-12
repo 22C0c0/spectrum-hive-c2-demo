@@ -109,6 +109,9 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
         if path == "/api/health":
             return self._send_json({"ok": True, "service": "spectrum-hive-backend", "status": "healthy", "uptime": self.perf.snapshot()["uptimeSeconds"]})
 
+        if path == "/api/scenarios":
+            return self._send_json({"ok": True, "scenarios": self.simulator.list_scenarios(), "activeScenario": self.simulator.active_scenario_id})
+
         if path == "/api/state":
             return self._send_json({"ok": True, "state": self.simulator.get_state()})
 
@@ -149,6 +152,16 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
         if path == "/api/reset":
             state = self.simulator.reset()
             return self._send_json({"ok": True, "state": state})
+
+        if path == "/api/scenario/load":
+            scenario_id = body.get("id")
+            if not isinstance(scenario_id, str) or not scenario_id:
+                return self._api_error(400, "Field 'id' is required")
+            try:
+                state = self.simulator.load_scenario(scenario_id)
+            except ValueError as exc:
+                return self._api_error(400, str(exc))
+            return self._send_json({"ok": True, "state": state, "activeScenario": self.simulator.active_scenario_id})
 
         if path == "/api/mode":
             mode = body.get("mode")
@@ -227,9 +240,30 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
             super().close()
 
 
+def load_scenarios(data_dir: Path) -> list[dict]:
+    scenarios = []
+    if data_dir.exists():
+        for p in sorted(data_dir.glob("*.json")):
+            try:
+                data = load_json(p)
+            except Exception:
+                continue
+            scenarios.append({
+                "id": p.stem,
+                "name": data.get("name", p.stem),
+                "description": data.get("description", ""),
+                "data": data,
+            })
+    return scenarios
+
+
 def run_server(host: str, port: int, data_path: Path) -> None:
     scenario = load_json(data_path)
-    simulator = SpectrumHiveSimulator(scenario)
+    scenarios = load_scenarios(ROOT / "data" / "scenarios")
+    active_id = data_path.stem if data_path.parent.name == "scenarios" else "tactical-defense"
+    if not any(s.get("id") == active_id for s in scenarios):
+        scenarios.insert(0, {"id": active_id, "name": scenario.get("name", active_id), "description": scenario.get("description", ""), "data": scenario})
+    simulator = SpectrumHiveSimulator(scenario, scenarios=scenarios, active_scenario_id=active_id)
     store = ReportStore(REPORTS_DIR)
     perf = PerfTracker()
     store.ensure()
