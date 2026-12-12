@@ -10,6 +10,7 @@ Runs with Python stdlib only.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import time
@@ -49,11 +50,18 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
     # ---------- helpers ----------
     def _send_json(self, payload: dict | list, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        accept = self.headers.get("Accept-Encoding", "")
+        use_gzip = "gzip" in accept.lower() and len(body) > 512
+        if use_gzip:
+            body = gzip.compress(body)
         self._status_code = status
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")

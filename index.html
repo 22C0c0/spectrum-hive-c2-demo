@@ -919,14 +919,16 @@
         return () => clearInterval(t);
       }, []);
 
-      // Radar sweep animation
+      // Radar sweep animation (pause-aware to reduce unnecessary work)
       useEffect(() => {
         let raf;
         let last = performance.now();
         const tick = (now) => {
           const dt = (now - last) / 1000;
           last = now;
-          setSweepAngle(a => (a + dt * 28) % 360); // 28 deg/sec
+          if (!pausedRef.current) {
+            setSweepAngle(a => (a + dt * 28) % 360); // 28 deg/sec
+          }
           raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
@@ -1188,10 +1190,11 @@
         }
       };
 
-      const selectedSignal = signals.find(s => s.id === selectedSignalId) || signals[0];
-      const selectedTarget = targets.find(t => t.id === selectedTargetId) || targets[0];
-      const filteredEvents = events.filter(ev => eventFilter === 'ALL' ? true : ev.severity === eventFilter);
-      const threatCount = targets.filter(t => t.type === 'hostile').length;
+      const selectedSignal = useMemo(() => signals.find(s => s.id === selectedSignalId) || signals[0], [signals, selectedSignalId]);
+      const selectedTarget = useMemo(() => targets.find(t => t.id === selectedTargetId) || targets[0], [targets, selectedTargetId]);
+      const filteredEvents = useMemo(() => events.filter(ev => eventFilter === 'ALL' ? true : ev.severity === eventFilter), [events, eventFilter]);
+      const threatCount = useMemo(() => targets.filter(t => t.type === 'hostile').length, [targets]);
+      const unknownCount = useMemo(() => targets.filter(t => t.type === 'unknown').length, [targets]);
 
       const alertStyles = {
         'NORMAL':   { text: 'text-emeraldok', bg: 'bg-[#0D201A]', border: 'border-[#1F5A42]', dot: 'bg-emeraldok' },
@@ -1309,7 +1312,7 @@
             </div>
             <div className="bg-panel border border-line rounded p-2.5">
               <div className="text-[9px] uppercase tracking-wider text-muted">Hostile / Unconfirmed</div>
-              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-crimsonthreat">{threatCount}</span><span className="text-[9px] font-mono text-amberwarn">{targets.filter(t=>t.type==='unknown').length} unknown</span></div>
+              <div className="mt-1 flex items-end justify-between"><span className="text-[20px] font-mono text-crimsonthreat">{threatCount}</span><span className="text-[9px] font-mono text-amberwarn">{unknownCount} unknown</span></div>
             </div>
             <div className="bg-panel border border-line rounded p-2.5">
               <div className="text-[9px] uppercase tracking-wider text-muted">Signals Detected</div>
