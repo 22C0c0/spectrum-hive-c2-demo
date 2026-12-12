@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(ROOT))
 
 from server import SpectrumHiveHandler  # noqa: E402
+from backend.perf import PerfTracker  # noqa: E402
 from backend.simulator import SpectrumHiveSimulator  # noqa: E402
 from backend.storage import ReportStore  # noqa: E402
 
@@ -32,6 +33,7 @@ class BackendApiTests(unittest.TestCase):
         scenario = json.loads((ROOT / 'data' / 'scenario_default.json').read_text())
         SpectrumHiveHandler.simulator = SpectrumHiveSimulator(scenario)
         SpectrumHiveHandler.store = ReportStore(ROOT / 'reports')
+        SpectrumHiveHandler.perf = PerfTracker()
         SpectrumHiveHandler.store.ensure()
         SpectrumHiveHandler.root_dir = ROOT
         cls.server = ThreadingHTTPServer(('127.0.0.1', 0), SpectrumHiveHandler)

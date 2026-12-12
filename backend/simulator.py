@@ -21,7 +21,22 @@ class SpectrumHiveSimulator:
     def __init__(self, scenario: dict[str, Any]):
         self._scenario = copy.deepcopy(scenario)
         self._state: dict[str, Any] = {}
+        self._version = 0
+        self._cached_state: dict[str, Any] | None = None
+        self._cached_state_version = -1
         self.reset()
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    def _touch(self) -> None:
+        self._version += 1
+        self._state["updatedAt"] = utc_now_iso()
+        self._state["version"] = self._version
+        # invalidate cached snapshot
+        self._cached_state = None
+        self._cached_state_version = -1
 
     # --------- state ---------
     def reset(self) -> dict[str, Any]:
@@ -39,22 +54,30 @@ class SpectrumHiveSimulator:
             "simCount": 0,
             "lastAction": "System initialized. Monitoring spectrum.",
             "updatedAt": utc_now_iso(),
+            "version": self._version,
         }
+        self._touch()
         self.push_event("ok", "Scenario reset. Baseline monitoring restored across 0–6 GHz.", "SYSTEM")
         return self.get_state()
 
     def get_state(self) -> dict[str, Any]:
-        return copy.deepcopy(self._state)
+        # Return a cached deep copy snapshot for the current version to reduce work on repeated reads.
+        if self._cached_state is None or self._cached_state_version != self._version:
+            self._cached_state = copy.deepcopy(self._state)
+            self._cached_state_version = self._version
+        return copy.deepcopy(self._cached_state)
 
     # --------- events ---------
     def push_event(self, severity: str, msg: str, source: str) -> dict[str, Any]:
         allowed = {"info", "ok", "warn", "threat"}
         sev = severity if severity in allowed else "info"
         event = {"id": _uid("evt"), "ts": utc_now_iso(), "severity": sev, "msg": msg, "source": source}
-        self._state.setdefault("events", []).insert(0, event)
-        self._state["events"] = self._state["events"][:100]
+        events = self._state.setdefault("events", [])
+        events.insert(0, event)
+        if len(events) > 100:
+            del events[100:]
         self._state["lastAction"] = msg
-        self._state["updatedAt"] = utc_now_iso()
+        self._touch()
         return copy.deepcopy(event)
 
     def get_events(self, limit: int = 50, severity: str | None = None) -> list[dict[str, Any]]:

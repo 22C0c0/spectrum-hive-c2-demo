@@ -12,11 +12,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from backend.perf import PerfTracker
 from backend.simulator import SpectrumHiveSimulator
 from backend.storage import ReportStore
 
@@ -35,17 +37,23 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
 
     simulator: SpectrumHiveSimulator
     store: ReportStore
+    perf: PerfTracker
     root_dir: Path
+    static_cache_seconds: int = 60
 
     def __init__(self, *args, directory: str | None = None, **kwargs):
+        self._start_time = time.perf_counter()
+        self._status_code = 200
         super().__init__(*args, directory=directory, **kwargs)
 
     # ---------- helpers ----------
     def _send_json(self, payload: dict | list, status: int = 200) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self._status_code = status
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -68,8 +76,17 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
     def _api_error(self, status: int, message: str) -> None:
         self._send_json({"ok": False, "error": message}, status=status)
 
+    def _record_perf(self) -> None:
+        try:
+            duration_ms = (time.perf_counter() - self._start_time) * 1000
+            path = urlparse(self.path).path
+            self.perf.record(path=path, method=self.command, status=getattr(self, "_status_code", 200), duration_ms=duration_ms)
+        except Exception:
+            pass
+
     # ---------- CORS ----------
     def do_OPTIONS(self) -> None:  # noqa: N802
+        self._status_code = HTTPStatus.NO_CONTENT
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -82,10 +99,13 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send_json({"ok": True, "service": "spectrum-hive-backend", "status": "healthy"})
+            return self._send_json({"ok": True, "service": "spectrum-hive-backend", "status": "healthy", "uptime": self.perf.snapshot()["uptimeSeconds"]})
 
         if path == "/api/state":
             return self._send_json({"ok": True, "state": self.simulator.get_state()})
+
+        if path == "/api/metrics":
+            return self._send_json({"ok": True, "metrics": self.perf.snapshot(), "stateVersion": self.simulator.version})
 
         if path == "/api/events":
             qs = parse_qs(parsed.query)
@@ -181,30 +201,41 @@ class SpectrumHiveHandler(SimpleHTTPRequestHandler):
 
         return self._api_error(404, f"Unknown API route: {path}")
 
+    def end_headers(self) -> None:
+        # Cache static assets a bit; APIs explicitly override with no-store.
+        path = urlparse(self.path).path
+        if not path.startswith("/api/") and self.command in {"GET", "HEAD"}:
+            self.send_header("Cache-Control", f"public, max-age={self.static_cache_seconds}")
+        super().end_headers()
+
     def log_message(self, fmt: str, *args) -> None:
         # Quieter, consistent logs
         print(f"[spectrum-hive] {self.address_string()} - {fmt % args}")
+
+    def close(self) -> None:
+        try:
+            self._record_perf()
+        finally:
+            super().close()
 
 
 def run_server(host: str, port: int, data_path: Path) -> None:
     scenario = load_json(data_path)
     simulator = SpectrumHiveSimulator(scenario)
     store = ReportStore(REPORTS_DIR)
+    perf = PerfTracker()
     store.ensure()
-
-    def handler(*args, **kwargs):
-        h = SpectrumHiveHandler(*args, directory=str(ROOT), **kwargs)
-        return h
 
     # Bind shared state to handler class (simple for demo)
     SpectrumHiveHandler.simulator = simulator
     SpectrumHiveHandler.store = store
+    SpectrumHiveHandler.perf = perf
     SpectrumHiveHandler.root_dir = ROOT
 
     server = ThreadingHTTPServer((host, port), SpectrumHiveHandler)
     print(f"Spectrum Hive backend running on http://{host}:{port}")
     print(f"Serving frontend from: {ROOT}")
-    print(f"API: /api/health, /api/state, /api/simulate, /api/export")
+    print("API: /api/health, /api/state, /api/simulate, /api/export, /api/metrics")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
