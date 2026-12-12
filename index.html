@@ -857,6 +857,8 @@
       const [paused, setPaused] = useState(false);
       const [lastAction, setLastAction] = useState('System initialized. Monitoring spectrum.');
       const [backendStatus, setBackendStatus] = useState('checking'); // checking | online | offline
+      const [apiLatencyMs, setApiLatencyMs] = useState(null);
+      const [stateVersion, setStateVersion] = useState(null);
 
       // Refs for animation
       const scanStartRef = useRef(null);
@@ -867,11 +869,14 @@
 
       // Backend integration (optional). Falls back to local simulation if unavailable.
       const api = async (path, options = {}) => {
+        const t0 = performance.now();
         const res = await fetch(path, {
           headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
           ...options,
         });
         const data = await res.json().catch(() => ({}));
+        const dt = performance.now() - t0;
+        setApiLatencyMs(Math.round(dt));
         if (!res.ok || data.ok === false) {
           throw new Error(data.error || `Request failed (${res.status})`);
         }
@@ -890,6 +895,7 @@
         if (Array.isArray(state.events)) setEvents(state.events.slice(0, 60));
         if (typeof state.simCount === 'number') setSimCount(state.simCount);
         if (typeof state.lastAction === 'string') setLastAction(state.lastAction);
+        if (typeof state.version === 'number') setStateVersion(state.version);
       };
 
       const refreshBackendState = async () => {
@@ -1230,6 +1236,9 @@
                 <span className={`w-2 h-2 rounded-full ${backendStatus === 'online' ? 'bg-emeraldok' : backendStatus === 'checking' ? 'bg-amberwarn' : 'bg-[#6B7280]'}`}></span>
                 <span className={`text-[10px] font-mono tracking-wider ${backendStatus === 'online' ? 'text-emeraldok' : backendStatus === 'checking' ? 'text-amberwarn' : 'text-muted'}`}>
                   BACKEND: {backendStatus.toUpperCase()}
+                </span>
+                <span className="text-[9px] font-mono text-muted">
+                  {apiLatencyMs != null ? `API ${apiLatencyMs}ms` : 'API --'}{stateVersion != null ? ` · v${stateVersion}` : ''}
                 </span>
               </div>
             </div>
