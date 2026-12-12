@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import random
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -24,6 +25,7 @@ class SpectrumHiveSimulator:
         self._version = 0
         self._cached_state: dict[str, Any] | None = None
         self._cached_state_version = -1
+        self._lock = threading.RLock()
         self.reset()
 
     @property
@@ -40,8 +42,9 @@ class SpectrumHiveSimulator:
 
     # --------- state ---------
     def reset(self) -> dict[str, Any]:
-        base = copy.deepcopy(self._scenario)
-        self._state = {
+        with self._lock:
+            base = copy.deepcopy(self._scenario)
+            self._state = {
             "name": base.get("name", "Spectrum Hive Scenario"),
             "mode": base.get("mode", "Tactical Defense"),
             "alertLevel": base.get("alertLevel", "ELEVATED"),
@@ -56,60 +59,65 @@ class SpectrumHiveSimulator:
             "updatedAt": utc_now_iso(),
             "version": self._version,
         }
-        self._touch()
-        self.push_event("ok", "Scenario reset. Baseline monitoring restored across 0–6 GHz.", "SYSTEM")
-        return self.get_state()
+            self._touch()
+            self.push_event("ok", "Scenario reset. Baseline monitoring restored across 0–6 GHz.", "SYSTEM")
+            return self.get_state()
 
     def get_state(self) -> dict[str, Any]:
         # Return a cached deep copy snapshot for the current version to reduce work on repeated reads.
-        if self._cached_state is None or self._cached_state_version != self._version:
-            self._cached_state = copy.deepcopy(self._state)
-            self._cached_state_version = self._version
-        return copy.deepcopy(self._cached_state)
+        with self._lock:
+            if self._cached_state is None or self._cached_state_version != self._version:
+                self._cached_state = copy.deepcopy(self._state)
+                self._cached_state_version = self._version
+            return copy.deepcopy(self._cached_state)
 
     # --------- events ---------
     def push_event(self, severity: str, msg: str, source: str) -> dict[str, Any]:
-        allowed = {"info", "ok", "warn", "threat"}
-        sev = severity if severity in allowed else "info"
-        event = {"id": _uid("evt"), "ts": utc_now_iso(), "severity": sev, "msg": msg, "source": source}
-        events = self._state.setdefault("events", [])
-        events.insert(0, event)
-        if len(events) > 100:
-            del events[100:]
-        self._state["lastAction"] = msg
-        self._touch()
-        return copy.deepcopy(event)
+        with self._lock:
+            allowed = {"info", "ok", "warn", "threat"}
+            sev = severity if severity in allowed else "info"
+            event = {"id": _uid("evt"), "ts": utc_now_iso(), "severity": sev, "msg": msg, "source": source}
+            events = self._state.setdefault("events", [])
+            events.insert(0, event)
+            if len(events) > 100:
+                del events[100:]
+            self._state["lastAction"] = msg
+            self._touch()
+            return copy.deepcopy(event)
 
     def get_events(self, limit: int = 50, severity: str | None = None) -> list[dict[str, Any]]:
         limit = max(1, min(200, int(limit)))
-        events = self._state.get("events", [])
-        if severity:
-            events = [e for e in events if e.get("severity") == severity]
-        return copy.deepcopy(events[:limit])
+        with self._lock:
+            events = list(self._state.get("events", []))
+            if severity:
+                events = [e for e in events if e.get("severity") == severity]
+            return copy.deepcopy(events[:limit])
 
     # --------- mode / actions ---------
     def set_mode(self, mode: str) -> dict[str, Any]:
         allowed = {"Tactical Defense", "Smart City IoT", "Congested EW"}
         if mode not in allowed:
             raise ValueError(f"Unsupported mode: {mode}")
-        self._state["mode"] = mode
-        metrics = self._state.setdefault("metrics", {})
-        if mode == "Congested EW":
-            metrics["channelEff"] = 91.8
-            metrics["jammingStatus"] = "Ready"
-            self._state["alertLevel"] = "ELEVATED"
-            self.push_event("warn", "Mode set to Congested EW: dense emitter environment expected. Jamming mitigation on standby.", "OPERATOR")
-        elif mode == "Smart City IoT":
-            metrics["channelEff"] = 97.4
-            metrics["jammingStatus"] = "Ready"
-            if self._state.get("alertLevel") == "HIGH":
+        with self._lock:
+            self._state["mode"] = mode
+            metrics = self._state.setdefault("metrics", {})
+            if mode == "Congested EW":
+                metrics["channelEff"] = 91.8
+                metrics["jammingStatus"] = "Ready"
                 self._state["alertLevel"] = "ELEVATED"
-            self.push_event("info", "Mode set to Smart City IoT: prioritizing ISM/LoRa/Wi-Fi classification and coexistence.", "OPERATOR")
-        else:
-            metrics["channelEff"] = 96.2
-            metrics["jammingStatus"] = "Ready"
-            self.push_event("info", "Mode set to Tactical Defense: full-spectrum threat monitoring prioritized.", "OPERATOR")
-        self._state["updatedAt"] = utc_now_iso()
+                msg = ("warn", "Mode set to Congested EW: dense emitter environment expected. Jamming mitigation on standby.", "OPERATOR")
+            elif mode == "Smart City IoT":
+                metrics["channelEff"] = 97.4
+                metrics["jammingStatus"] = "Ready"
+                if self._state.get("alertLevel") == "HIGH":
+                    self._state["alertLevel"] = "ELEVATED"
+                msg = ("info", "Mode set to Smart City IoT: prioritizing ISM/LoRa/Wi-Fi classification and coexistence.", "OPERATOR")
+            else:
+                metrics["channelEff"] = 96.2
+                metrics["jammingStatus"] = "Ready"
+                msg = ("info", "Mode set to Tactical Defense: full-spectrum threat monitoring prioritized.", "OPERATOR")
+            self._touch()
+        self.push_event(*msg)
         return self.get_state()
 
     def operator_action(self, action: str, target_id: str) -> dict[str, Any]:
